@@ -467,7 +467,7 @@ function openTrackActions(list, track, trigger) {
   trackActionSelection = { list, track, trigger };
   $('#trackMoveTarget').value = '';
   syncTrackActionsDialog();
-  if (!showSafeDialog($('#trackActionsDlg'), trigger)) return;
+  showDialog($('#trackActionsDlg'), trigger);
   $('#trackActionsCloseBtn').focus();
 }
 
@@ -676,7 +676,6 @@ window.onYouTubeIframeAPIReady = () => {
     playerVars: { playsinline: 1, rel: 0 },
     events: { onReady: onPlayerReady, onStateChange: onPlayerStateChange, onError: onPlayerError },
   });
-  repositionOpenDialogs();
 };
 
 function onPlayerReady() {
@@ -2064,7 +2063,6 @@ function bindLayout() {
     for (const key of Object.keys(layout)) delete layout[key];
     applyLayout(layout);
     save();
-    repositionOpenDialogs();
   };
   applyLayout(layout);
   bindSplitters(layout, save);
@@ -2081,65 +2079,6 @@ const SETTINGS_TABS = [
   ['settingsTabData', 'settingsPanelData'],
 ];
 
-function visibleVideoRect() {
-  if (document.hidden) return null;
-  const frame = player?.getIframe?.() ?? $('#playerBox iframe');
-  if (!frame?.isConnected) return null;
-  for (let node = frame; node && node !== document.documentElement; node = node.parentElement) {
-    const style = getComputedStyle(node);
-    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return null;
-  }
-  const rect = frame.getBoundingClientRect();
-  const left = Math.max(0, rect.left);
-  const top = Math.max(0, rect.top);
-  const right = Math.min(window.innerWidth, rect.right);
-  const bottom = Math.min(window.innerHeight, rect.bottom);
-  return right > left && bottom > top ? { left, top, right, bottom } : null;
-}
-
-function syncBackdropVideoHole(videoRect = visibleVideoRect()) {
-  const root = document.documentElement.style;
-  root.setProperty('--video-hole-x', `${videoRect?.left ?? 0}px`);
-  root.setProperty('--video-hole-y', `${videoRect?.top ?? 0}px`);
-  root.setProperty('--video-hole-width', `${videoRect ? videoRect.right - videoRect.left : 0}px`);
-  root.setProperty('--video-hole-height', `${videoRect ? videoRect.bottom - videoRect.top : 0}px`);
-}
-
-function safeDialogPlacement(dialog, videoRect = visibleVideoRect()) {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  const margin = 12;
-  if (!videoRect) return { x: 0, y: 0, width, height, margin };
-
-  // 遮罩避開 YouTube 畫面，對話框放在影片周圍可容納它的最大區域。
-  const regions = [
-    { x: 0, y: 0, width, height: videoRect.top },
-    { x: 0, y: videoRect.bottom, width, height: height - videoRect.bottom },
-    { x: 0, y: 0, width: videoRect.left, height },
-    { x: videoRect.right, y: 0, width: width - videoRect.right, height },
-  ];
-  const minimum = dialog.id === 'menu' ? [264, 250] : dialog.id === 'trackActionsDlg' ? [280, 220] : [240, 170];
-  return regions
-    .filter((area) => area.width >= minimum[0] + margin * 2 && area.height >= minimum[1] + margin * 2)
-    .sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
-}
-
-function applyDialogPlacement(dialog, area) {
-  const margin = area.margin ?? 12;
-  const availableWidth = area.width - margin * 2;
-  const availableHeight = area.height - margin * 2;
-  const maxWidth = dialog.id === 'menu' ? 760 : dialog.id === 'sleepDlg' ? 360 : dialog.id === 'trackActionsDlg' ? 400 : 440;
-  const width = Math.min(maxWidth, window.innerWidth * (dialog.id === 'menu' ? 0.96 : 0.92), availableWidth);
-  dialog.style.width = `${width}px`;
-  dialog.style.maxHeight = `${availableHeight}px`;
-  dialog.style.left = `${area.x + (area.width - width) / 2}px`;
-  dialog.style.top = `${area.y + margin}px`;
-  if (dialog.open) {
-    const dialogHeight = dialog.getBoundingClientRect().height;
-    dialog.style.top = `${area.y + (area.height - dialogHeight) / 2}px`;
-  }
-}
-
 function lockPageScroll() {
   const root = document.documentElement;
   if (root.classList.contains('dialog-scroll-lock')) return;
@@ -2154,22 +2093,12 @@ function unlockPageScroll() {
   root.style.removeProperty('--dialog-scrollbar-gap');
 }
 
-function showSafeDialog(dialog, trigger = document.activeElement) {
-  if (dialog.open) return true;
-  const videoRect = visibleVideoRect();
-  const area = safeDialogPlacement(dialog, videoRect);
-  if (!area) {
-    say('影片目前沒有足夠的安全空間可開啟視窗，請先離開全螢幕或調整視窗大小。');
-    return false;
-  }
+function showDialog(dialog, trigger = document.activeElement) {
+  if (dialog.open) return;
   if (trigger instanceof HTMLElement) dialogReturnFocus.set(dialog, trigger);
-  syncBackdropVideoHole(videoRect);
-  applyDialogPlacement(dialog, area);
   lockPageScroll();
   dialog.returnValue = '';
   dialog.showModal();
-  applyDialogPlacement(dialog, area);
-  return true;
 }
 
 function restoreDialogFocus(dialog) {
@@ -2192,23 +2121,7 @@ function onDialogClose(dialog) {
   if (!document.querySelector('dialog[open]')) unlockPageScroll();
 }
 
-function repositionOpenDialogs() {
-  const dialogs = [...document.querySelectorAll('dialog[open]')];
-  if (!dialogs.length) return;
-  const videoRect = visibleVideoRect();
-  syncBackdropVideoHole(videoRect);
-  for (const dialog of dialogs) {
-    const area = safeDialogPlacement(dialog, videoRect);
-    if (!area) {
-      for (const openDialog of dialogs.reverse()) openDialog.close('unsafe');
-      say('視窗尺寸改變後，影片沒有安全的設定空間。請先離開全螢幕或調整視窗大小。');
-      return;
-    }
-    applyDialogPlacement(dialog, area);
-  }
-}
-
-function bindDialogSafety() {
+function bindDialogs() {
   for (const dialog of document.querySelectorAll('dialog')) {
     let pointerDownOutside = false;
     dialog.addEventListener('pointerdown', (event) => {
@@ -2226,10 +2139,6 @@ function bindDialogSafety() {
     });
     dialog.addEventListener('close', () => onDialogClose(dialog));
   }
-  window.addEventListener('resize', repositionOpenDialogs);
-  window.visualViewport?.addEventListener('resize', repositionOpenDialogs);
-  window.visualViewport?.addEventListener('scroll', repositionOpenDialogs);
-  new ResizeObserver(repositionOpenDialogs).observe($('#playerBox'));
 }
 
 function setSettingsTab(index, focus = false) {
@@ -2243,7 +2152,6 @@ function setSettingsTab(index, focus = false) {
     if (focus && selected) tab.focus();
   });
   $('#settingsPanels').scrollTop = 0;
-  if (settingsOpen()) requestAnimationFrame(repositionOpenDialogs);
 }
 
 function syncSettingsTabOrientation() {
@@ -2278,7 +2186,8 @@ function settingsOpen() {
 
 /** @param {HTMLElement} trigger */
 function openSettings(trigger) {
-  if (settingsOpen() || !showSafeDialog($('#menu'), trigger)) return;
+  if (settingsOpen()) return;
+  showDialog($('#menu'), trigger);
   $('#menuBtn').ariaExpanded = 'true';
   syncSettingsTabOrientation();
   setSettingsTab(settingsActiveTab);
@@ -2290,7 +2199,7 @@ function closeSettings() {
 }
 
 function openSleepDialog(trigger) {
-  if (!showSafeDialog($('#sleepDlg'), trigger)) return;
+  showDialog($('#sleepDlg'), trigger);
   $('#sleepQuickBtn').ariaExpanded = 'true';
   $('#sleepSettingsBtn').ariaExpanded = 'true';
   updateSleep();
@@ -2330,7 +2239,7 @@ function onFullscreenKey(event) {
 }
 
 function bindEvents() {
-  bindDialogSafety();
+  bindDialogs();
   bindSettingsTabs();
 
   $('#newList').onsubmit = (event) => {
@@ -2479,10 +2388,10 @@ function bindEvents() {
   $('#ambBtn').hidden = localStorage.getItem(AMBIENT_SEEN_STORE) === '1';
   $('#ambientPagesInstall').hidden = !ON_GITHUB_PAGES;
   $('#ambientLocalInstall').hidden = ON_GITHUB_PAGES;
-  $('#ambBtn').onclick = () => showSafeDialog($('#ambDlg'), $('#ambBtn'));
+  $('#ambBtn').onclick = () => showDialog($('#ambDlg'), $('#ambBtn'));
   $('#keyBtn').onclick = () => {
     $('#keyIn').value = localStorage.getItem(API_KEY_STORE) || '';
-    showSafeDialog($('#keyDlg'), $('#keyBtn'));
+    showDialog($('#keyDlg'), $('#keyBtn'));
   };
 
   // 對話框：按了「儲存」才動資料
@@ -2497,7 +2406,7 @@ function bindEvents() {
   };
   $('#renameBtn').onclick = () => {
     $('#nameIn').value = findList(state.current)?.name ?? '';
-    showSafeDialog($('#nameDlg'), $('#renameBtn'));
+    showDialog($('#nameDlg'), $('#renameBtn'));
   };
   $('#nameDlg').onclose = () => {
     if ($('#nameDlg').returnValue === 'save') renameCurrentList($('#nameIn').value.trim());

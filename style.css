@@ -843,10 +843,10 @@ select:focus-visible {
 }
 
 #menu {
+  width: min(760px, calc(100vw - 24px));
+  max-width: 760px;
   height: min(78dvh, 430px);
   min-height: 0;
-  max-width: none;
-  max-height: calc(100dvh - 24px);
   overflow: hidden;
   overscroll-behavior: contain;
   padding: 0;
@@ -1030,37 +1030,23 @@ select:focus-visible {
 
 dialog {
   position: fixed;
-  inset: auto;
-  margin: 0;
-  width: 92vw;
-  max-width: none;
+  inset: 0;
+  margin: auto;
+  width: min(92vw, calc(100vw - 24px));
+  max-width: 440px;
   max-height: calc(100dvh - 24px);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 20px;
 }
 
+#sleepDlg {
+  max-width: 360px;
+}
+
 dialog::backdrop {
   background: rgba(3, 5, 13, 0.54);
   backdrop-filter: none;
-  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
-  -webkit-mask-size:
-    100% 100%,
-    var(--video-hole-width, 0px) var(--video-hole-height, 0px);
-  -webkit-mask-position:
-    0 0,
-    var(--video-hole-x, 0px) var(--video-hole-y, 0px);
-  -webkit-mask-repeat: no-repeat;
-  -webkit-mask-composite: xor;
-  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
-  mask-size:
-    100% 100%,
-    var(--video-hole-width, 0px) var(--video-hole-height, 0px);
-  mask-position:
-    0 0,
-    var(--video-hole-x, 0px) var(--video-hole-y, 0px);
-  mask-repeat: no-repeat;
-  mask-composite: exclude;
 }
 
 dialog form {
@@ -1249,12 +1235,6 @@ dialog code {
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 520px) {
   #menu {
     height: calc(100dvh - 24px);
-  }
-
-  #playerPanel #playerBox {
-    width: min(100%, clamp(200px, calc(100vw - 320px), 356px));
-    min-height: 200px;
-    align-self: flex-start;
   }
 }
 
