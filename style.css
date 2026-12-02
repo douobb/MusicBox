@@ -374,8 +374,7 @@ section {
 
 /* ---------- 玻璃面板 ---------- */
 section,
-dialog,
-#menu {
+dialog {
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05) 40%), rgba(16, 18, 36, 0.4);
   backdrop-filter: blur(30px) saturate(180%);
   border: 1px solid var(--edge);
@@ -387,8 +386,7 @@ dialog,
 }
 
 :root[data-glass='off'] section,
-:root[data-glass='off'] dialog,
-:root[data-glass='off'] #menu {
+:root[data-glass='off'] dialog {
   background: rgba(16, 18, 36, 0.96);
   backdrop-filter: none;
 }
@@ -839,39 +837,42 @@ select:focus-visible {
 }
 
 /* ---------- 選單與對話框 ---------- */
+:root.dialog-scroll-lock {
+  overflow: hidden;
+  padding-inline-end: var(--dialog-scrollbar-gap, 0px);
+}
+
 #menu {
-  flex: none;
-  width: calc(100% - 28px);
-  max-width: 1500px;
+  height: min(78dvh, 430px);
   min-height: 0;
-  max-height: min(45vh, 520px);
-  max-height: min(45dvh, 520px);
-  overflow-y: auto;
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
   overscroll-behavior: contain;
-  margin: 0 14px 12px;
-  padding: 14px 16px;
+  padding: 0;
 }
 
-#menu[hidden] {
-  display: none;
+#menu[open] {
+  display: flex;
 }
 
-#menu:not([hidden]) {
+.settings-shell {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-
-#menu button {
-  border-radius: var(--radius-item);
-  text-align: left;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
 }
 
 #menu .settings-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex: none;
   gap: 12px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--edge);
 }
 
 #menu .settings-heading h2 {
@@ -881,33 +882,83 @@ select:focus-visible {
 }
 
 #settingsCloseBtn {
-  text-align: center;
+  width: 44px;
+  height: 44px;
+  background: transparent;
 }
 
-#menu .settings-groups {
+#menu .settings-layout {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: 152px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+#settingsTabs {
+  display: flex;
+  flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px;
+  border-inline-end: 1px solid var(--edge);
+}
+
+#settingsTabs button {
+  min-height: 44px;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+
+#settingsTabs button[aria-selected='true'] {
+  background: color-mix(in srgb, var(--acc) 16%, transparent);
+  border-color: transparent;
+  color: var(--acc);
+  font-weight: 600;
+}
+
+#settingsPanels {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+  scroll-padding: 12px;
+}
+
+#settingsPanels [role='tabpanel'] {
+  position: static;
+  display: block;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+#settingsPanels [role='tabpanel'][hidden] {
+  display: none !important;
 }
 
 #menu .settings-group {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   margin: 0;
-  padding: 8px 12px 12px;
-  border: 1px solid var(--edge);
-  border-radius: 14px;
-  background: rgba(0, 0, 0, 0.12);
+  padding: 0;
+  border: 0;
 }
 
 #menu .settings-group legend {
-  padding: 0 6px;
-  color: var(--dim);
-  font-size: 13px;
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+  font-size: 16px;
 }
 
 #menu .settings-group .c {
@@ -919,32 +970,55 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0;
+  min-height: 44px;
+  gap: 8px;
 }
 
 #menu label select {
   width: auto;
-  max-width: 160px;
+  max-width: 65%;
+  min-height: 40px;
 }
 
 #menu label input[type='checkbox'] {
   flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+#menu .sleep-setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+#menu .settings-group button {
+  align-self: start;
+  max-width: 100%;
+  min-height: 44px;
 }
 
 #menu .settings-actions {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 #menu .settings-reset {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--edge);
 }
 
-#menu .settings-reset .c,
+#menu .settings-reset button {
+  justify-self: start;
+}
+
 #menu p {
   margin: 0;
   padding: 0;
@@ -955,14 +1029,58 @@ select:focus-visible {
 }
 
 dialog {
+  position: fixed;
+  inset: auto;
+  margin: 0;
   width: 92vw;
-  max-width: 440px;
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 20px;
 }
 
 dialog::backdrop {
-  background: rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(6px);
+  background: rgba(3, 5, 13, 0.54);
+  backdrop-filter: none;
+  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  -webkit-mask-size:
+    100% 100%,
+    var(--video-hole-width, 0px) var(--video-hole-height, 0px);
+  -webkit-mask-position:
+    0 0,
+    var(--video-hole-x, 0px) var(--video-hole-y, 0px);
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-composite: xor;
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-size:
+    100% 100%,
+    var(--video-hole-width, 0px) var(--video-hole-height, 0px);
+  mask-position:
+    0 0,
+    var(--video-hole-x, 0px) var(--video-hole-y, 0px);
+  mask-repeat: no-repeat;
+  mask-composite: exclude;
+}
+
+dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sleep-dialog-label {
+  margin-top: 8px;
+}
+
+#sleep {
+  width: 100%;
+  min-height: 44px;
+}
+
+#sleepStatus {
+  min-height: 1.5em;
+  margin: 0;
 }
 
 dialog ol {
@@ -1072,10 +1190,6 @@ dialog code {
 
 /* 窄視窗與手機：單欄。播放器黏在畫面上方，下面的歌單怎麼捲它都在 */
 @media (max-width: 900px) {
-  #menu .settings-groups {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   main {
     grid-template-columns: 1fr;
     grid-template-areas:
@@ -1102,20 +1216,55 @@ dialog code {
   }
 }
 
+@media (max-width: 620px), (pointer: coarse) and (orientation: landscape) and (max-height: 520px) {
+  #menu .settings-heading {
+    padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+  }
+
+  #menu .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  #settingsTabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 4px 6px;
+    gap: 2px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--edge);
+  }
+
+  #settingsTabs button {
+    padding: 4px 0;
+    text-align: center;
+    font-size: 12px;
+  }
+
+  #settingsPanels {
+    padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+}
+
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 520px) {
+  #menu {
+    height: calc(100dvh - 24px);
+  }
+
+  #playerPanel #playerBox {
+    width: min(100%, clamp(200px, calc(100vw - 320px), 356px));
+    min-height: 200px;
+    align-self: flex-start;
+  }
+}
+
 @media (max-width: 620px) {
   #menu {
-    width: calc(100% - 16px);
-    margin-inline: 8px;
-    padding: 12px;
+    height: min(100dvh - 24px, 490px);
   }
 
-  #menu .settings-groups {
-    grid-template-columns: 1fr;
-  }
-
-  #menu .settings-reset {
-    grid-template-columns: 1fr;
-    gap: 6px;
+  #playerBox {
+    min-height: 200px;
   }
 
   #sleepInfo {

@@ -144,8 +144,9 @@ const trackActionButtons = new Map();
 let trackActionSelection = null;
 /** 睡眠定時的到期時間（毫秒時間戳），0 是沒開 */
 let sleepAt = 0;
-/** 設定面板關閉時要還焦點的入口 */
-let settingsReturnFocus = null;
+/** 原生 dialog 關閉時要還焦點的入口 */
+const dialogReturnFocus = new WeakMap();
+let settingsActiveTab = 0;
 /** 由版面綁定時設定，提供「還原設定預設值」共用 */
 let resetLayoutPreferences = () => {};
 
@@ -466,7 +467,7 @@ function openTrackActions(list, track, trigger) {
   trackActionSelection = { list, track, trigger };
   $('#trackMoveTarget').value = '';
   syncTrackActionsDialog();
-  $('#trackActionsDlg').showModal();
+  if (!showSafeDialog($('#trackActionsDlg'), trigger)) return;
   $('#trackActionsCloseBtn').focus();
 }
 
@@ -675,6 +676,7 @@ window.onYouTubeIframeAPIReady = () => {
     playerVars: { playsinline: 1, rel: 0 },
     events: { onReady: onPlayerReady, onStateChange: onPlayerStateChange, onError: onPlayerError },
   });
+  repositionOpenDialogs();
 };
 
 function onPlayerReady() {
@@ -1026,20 +1028,27 @@ async function importBackup(file) {
 
 /* ========== 睡眠定時 ========== */
 
-function setSleep(minutes) {
-  sleepAt = minutes ? Date.now() + minutes * 60_000 : 0;
-  tickSleep();
+/** 設定睡眠時間並同步彈窗選項、狀態說明與頂列剩餘時間。 */
+function updateSleep(minutes) {
+  if (Number.isFinite(minutes)) {
+    sleepAt = minutes ? Date.now() + minutes * 60_000 : 0;
+    $('#sleep').value = String(minutes);
+  }
+  if (!sleepAt) $('#sleep').value = '0';
+  const remaining = Math.max(0, Math.ceil((sleepAt - Date.now()) / 60_000));
+  $('#sleepInfo').textContent = remaining ? `${remaining} 分鐘後停止` : '';
+  $('#sleepStatus').textContent = remaining ? `${remaining} 分鐘後停止播放` : '目前沒有睡眠定時。';
 }
 
-/** 每隔一小段時間檢查一次：時間到就暫停，沒到就更新右上角的剩餘時間 */
+/** 每隔一小段時間檢查一次：時間到就暫停，沒到就更新剩餘時間。 */
 function tickSleep() {
   if (sleepAt && Date.now() >= sleepAt) {
-    sleepAt = 0;
-    $('#sleep').value = '0';
+    updateSleep(0);
     if (playerReady) player.pauseVideo();
     say('睡眠定時到了，已暫停播放。');
+    return;
   }
-  $('#sleepInfo').textContent = sleepAt ? `${Math.ceil((sleepAt - Date.now()) / 60_000)} 分鐘後停止` : '';
+  updateSleep();
 }
 
 /* ========== 跨裝置同步 ========== */
@@ -2055,6 +2064,7 @@ function bindLayout() {
     for (const key of Object.keys(layout)) delete layout[key];
     applyLayout(layout);
     save();
+    repositionOpenDialogs();
   };
   applyLayout(layout);
   bindSplitters(layout, save);
@@ -2064,45 +2074,231 @@ function bindLayout() {
 
 /* ========== 事件綁定與啟動 ========== */
 
-function settingsOpen() {
-  return !$('#menu').hidden;
+const SETTINGS_TABS = [
+  ['settingsTabAppearance', 'settingsPanelAppearance'],
+  ['settingsTabPlayback', 'settingsPanelPlayback'],
+  ['settingsTabYoutube', 'settingsPanelYoutube'],
+  ['settingsTabData', 'settingsPanelData'],
+];
+
+function visibleVideoRect() {
+  if (document.hidden) return null;
+  const frame = player?.getIframe?.() ?? $('#playerBox iframe');
+  if (!frame?.isConnected) return null;
+  for (let node = frame; node && node !== document.documentElement; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return null;
+  }
+  const rect = frame.getBoundingClientRect();
+  const left = Math.max(0, rect.left);
+  const top = Math.max(0, rect.top);
+  const right = Math.min(window.innerWidth, rect.right);
+  const bottom = Math.min(window.innerHeight, rect.bottom);
+  return right > left && bottom > top ? { left, top, right, bottom } : null;
 }
 
-/** @param {HTMLElement} trigger @param {?string} [focusSelector] */
-function openSettings(trigger, focusSelector) {
-  if (!settingsOpen()) settingsReturnFocus = trigger;
-  const menu = $('#menu');
-  menu.hidden = false;
+function syncBackdropVideoHole(videoRect = visibleVideoRect()) {
+  const root = document.documentElement.style;
+  root.setProperty('--video-hole-x', `${videoRect?.left ?? 0}px`);
+  root.setProperty('--video-hole-y', `${videoRect?.top ?? 0}px`);
+  root.setProperty('--video-hole-width', `${videoRect ? videoRect.right - videoRect.left : 0}px`);
+  root.setProperty('--video-hole-height', `${videoRect ? videoRect.bottom - videoRect.top : 0}px`);
+}
+
+function safeDialogPlacement(dialog, videoRect = visibleVideoRect()) {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const margin = 12;
+  if (!videoRect) return { x: 0, y: 0, width, height, margin };
+
+  // 遮罩避開 YouTube 畫面，對話框放在影片周圍可容納它的最大區域。
+  const regions = [
+    { x: 0, y: 0, width, height: videoRect.top },
+    { x: 0, y: videoRect.bottom, width, height: height - videoRect.bottom },
+    { x: 0, y: 0, width: videoRect.left, height },
+    { x: videoRect.right, y: 0, width: width - videoRect.right, height },
+  ];
+  const minimum = dialog.id === 'menu' ? [264, 250] : dialog.id === 'trackActionsDlg' ? [280, 220] : [240, 170];
+  return regions
+    .filter((area) => area.width >= minimum[0] + margin * 2 && area.height >= minimum[1] + margin * 2)
+    .sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
+}
+
+function applyDialogPlacement(dialog, area) {
+  const margin = area.margin ?? 12;
+  const availableWidth = area.width - margin * 2;
+  const availableHeight = area.height - margin * 2;
+  const maxWidth = dialog.id === 'menu' ? 760 : dialog.id === 'sleepDlg' ? 360 : dialog.id === 'trackActionsDlg' ? 400 : 440;
+  const width = Math.min(maxWidth, window.innerWidth * (dialog.id === 'menu' ? 0.96 : 0.92), availableWidth);
+  dialog.style.width = `${width}px`;
+  dialog.style.maxHeight = `${availableHeight}px`;
+  dialog.style.left = `${area.x + (area.width - width) / 2}px`;
+  dialog.style.top = `${area.y + margin}px`;
+  if (dialog.open) {
+    const dialogHeight = dialog.getBoundingClientRect().height;
+    dialog.style.top = `${area.y + (area.height - dialogHeight) / 2}px`;
+  }
+}
+
+function lockPageScroll() {
+  const root = document.documentElement;
+  if (root.classList.contains('dialog-scroll-lock')) return;
+  const gap = Math.max(0, window.innerWidth - root.clientWidth);
+  root.style.setProperty('--dialog-scrollbar-gap', `${gap}px`);
+  root.classList.add('dialog-scroll-lock');
+}
+
+function unlockPageScroll() {
+  const root = document.documentElement;
+  root.classList.remove('dialog-scroll-lock');
+  root.style.removeProperty('--dialog-scrollbar-gap');
+}
+
+function showSafeDialog(dialog, trigger = document.activeElement) {
+  if (dialog.open) return true;
+  const videoRect = visibleVideoRect();
+  const area = safeDialogPlacement(dialog, videoRect);
+  if (!area) {
+    say('影片目前沒有足夠的安全空間可開啟視窗，請先離開全螢幕或調整視窗大小。');
+    return false;
+  }
+  if (trigger instanceof HTMLElement) dialogReturnFocus.set(dialog, trigger);
+  syncBackdropVideoHole(videoRect);
+  applyDialogPlacement(dialog, area);
+  lockPageScroll();
+  dialog.returnValue = '';
+  dialog.showModal();
+  applyDialogPlacement(dialog, area);
+  return true;
+}
+
+function restoreDialogFocus(dialog) {
+  if (dialog.id === 'trackActionsDlg') {
+    dialogReturnFocus.delete(dialog);
+    return;
+  }
+  const target = dialogReturnFocus.get(dialog);
+  dialogReturnFocus.delete(dialog);
+  if (target?.isConnected && !target.hidden && !target.disabled) target.focus({ preventScroll: true });
+}
+
+function onDialogClose(dialog) {
+  if (dialog.id === 'menu') $('#menuBtn').ariaExpanded = 'false';
+  if (dialog.id === 'sleepDlg') {
+    $('#sleepQuickBtn').ariaExpanded = 'false';
+    $('#sleepSettingsBtn').ariaExpanded = 'false';
+  }
+  restoreDialogFocus(dialog);
+  if (!document.querySelector('dialog[open]')) unlockPageScroll();
+}
+
+function repositionOpenDialogs() {
+  const dialogs = [...document.querySelectorAll('dialog[open]')];
+  if (!dialogs.length) return;
+  const videoRect = visibleVideoRect();
+  syncBackdropVideoHole(videoRect);
+  for (const dialog of dialogs) {
+    const area = safeDialogPlacement(dialog, videoRect);
+    if (!area) {
+      for (const openDialog of dialogs.reverse()) openDialog.close('unsafe');
+      say('視窗尺寸改變後，影片沒有安全的設定空間。請先離開全螢幕或調整視窗大小。');
+      return;
+    }
+    applyDialogPlacement(dialog, area);
+  }
+}
+
+function bindDialogSafety() {
+  for (const dialog of document.querySelectorAll('dialog')) {
+    let pointerDownOutside = false;
+    dialog.addEventListener('pointerdown', (event) => {
+      const rect = dialog.getBoundingClientRect();
+      pointerDownOutside =
+        event.target === dialog &&
+        (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom);
+    });
+    dialog.addEventListener('click', (event) => {
+      const rect = dialog.getBoundingClientRect();
+      const clickOutside =
+        event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+      if (event.target === dialog && pointerDownOutside && clickOutside && dialog.open) dialog.close('outside');
+      pointerDownOutside = false;
+    });
+    dialog.addEventListener('close', () => onDialogClose(dialog));
+  }
+  window.addEventListener('resize', repositionOpenDialogs);
+  window.visualViewport?.addEventListener('resize', repositionOpenDialogs);
+  window.visualViewport?.addEventListener('scroll', repositionOpenDialogs);
+  new ResizeObserver(repositionOpenDialogs).observe($('#playerBox'));
+}
+
+function setSettingsTab(index, focus = false) {
+  settingsActiveTab = (index + SETTINGS_TABS.length) % SETTINGS_TABS.length;
+  SETTINGS_TABS.forEach(([tabId, panelId], i) => {
+    const selected = i === settingsActiveTab;
+    const tab = $(`#${tabId}`);
+    tab.ariaSelected = String(selected);
+    tab.tabIndex = selected ? 0 : -1;
+    $(`#${panelId}`).hidden = !selected;
+    if (focus && selected) tab.focus();
+  });
+  $('#settingsPanels').scrollTop = 0;
+  if (settingsOpen()) requestAnimationFrame(repositionOpenDialogs);
+}
+
+function syncSettingsTabOrientation() {
+  const horizontal = matchMedia('(max-width: 620px), (pointer: coarse) and (orientation: landscape) and (max-height: 520px)').matches;
+  $('#settingsTabs').ariaOrientation = horizontal ? 'horizontal' : 'vertical';
+}
+
+function bindSettingsTabs() {
+  SETTINGS_TABS.forEach(([tabId], index) => {
+    const tab = $(`#${tabId}`);
+    tab.onclick = () => setSettingsTab(index);
+    tab.onkeydown = (event) => {
+      const horizontal = $('#settingsTabs').ariaOrientation === 'horizontal';
+      let next = index;
+      if ((horizontal && event.key === 'ArrowRight') || (!horizontal && event.key === 'ArrowDown')) next += 1;
+      else if ((horizontal && event.key === 'ArrowLeft') || (!horizontal && event.key === 'ArrowUp')) next -= 1;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = SETTINGS_TABS.length - 1;
+      else return;
+      event.preventDefault();
+      setSettingsTab(next, true);
+    };
+  });
+  syncSettingsTabOrientation();
+  setSettingsTab(settingsActiveTab);
+  window.addEventListener('resize', syncSettingsTabOrientation);
+}
+
+function settingsOpen() {
+  return $('#menu').open;
+}
+
+/** @param {HTMLElement} trigger */
+function openSettings(trigger) {
+  if (settingsOpen() || !showSafeDialog($('#menu'), trigger)) return;
   $('#menuBtn').ariaExpanded = 'true';
-  $('#sleepQuickBtn').ariaExpanded = 'true';
-  const target = focusSelector ? $(focusSelector) : $('#settingsCloseBtn');
-  target.focus({ preventScroll: true });
-  const menuRect = menu.getBoundingClientRect();
-  const targetRect = target.getBoundingClientRect();
-  const visibleTop = menuRect.top + menu.clientTop;
-  const visibleBottom = visibleTop + menu.clientHeight;
-  if (targetRect.bottom > visibleBottom) menu.scrollTop += targetRect.bottom - visibleBottom;
-  else if (targetRect.top < visibleTop) menu.scrollTop -= visibleTop - targetRect.top;
+  syncSettingsTabOrientation();
+  setSettingsTab(settingsActiveTab);
+  $(`#${SETTINGS_TABS[settingsActiveTab][0]}`).focus({ preventScroll: true });
 }
 
 function closeSettings() {
-  if (!settingsOpen()) return;
-  $('#menu').hidden = true;
-  $('#menuBtn').ariaExpanded = 'false';
-  $('#sleepQuickBtn').ariaExpanded = 'false';
-  const target = settingsReturnFocus;
-  settingsReturnFocus = null;
-  if (target?.isConnected && !target.hidden) target.focus();
+  if (settingsOpen()) $('#menu').close('close');
 }
 
-function onSettingsKey(event) {
-  if (event.key !== 'Escape' || !settingsOpen() || document.querySelector('dialog[open]')) return;
-  event.preventDefault();
-  closeSettings();
+function openSleepDialog(trigger) {
+  if (!showSafeDialog($('#sleepDlg'), trigger)) return;
+  $('#sleepQuickBtn').ariaExpanded = 'true';
+  $('#sleepSettingsBtn').ariaExpanded = 'true';
+  updateSleep();
+  $('#sleep').focus({ preventScroll: true });
 }
 
 function settingsHasFocus(event) {
-  return Boolean(event.target.closest?.('#menu, #menuBtn, #sleepQuickBtn'));
+  return Boolean(event.target.closest?.('#menu, #menuBtn, #sleepQuickBtn, #sleepDlg'));
 }
 
 function onSpaceKey(event) {
@@ -2134,6 +2330,9 @@ function onFullscreenKey(event) {
 }
 
 function bindEvents() {
+  bindDialogSafety();
+  bindSettingsTabs();
+
   $('#newList').onsubmit = (event) => {
     event.preventDefault();
     const name = event.target.n.value.trim();
@@ -2205,8 +2404,8 @@ function bindEvents() {
     else openSettings($('#menuBtn'));
   };
   $('#settingsCloseBtn').onclick = closeSettings;
-  $('#sleepQuickBtn').onclick = () => openSettings($('#sleepQuickBtn'), '#sleep');
-  document.addEventListener('keydown', onSettingsKey);
+  $('#sleepQuickBtn').onclick = () => openSleepDialog($('#sleepQuickBtn'));
+  $('#sleepSettingsBtn').onclick = () => openSleepDialog($('#sleepSettingsBtn'));
   window.addEventListener('message', onLiveFrame);
   // 視窗大小變了、或收起/展開標題列時，要對色的那一塊也跟著變
   window.addEventListener('resize', queueWindowTint);
@@ -2240,7 +2439,7 @@ function bindEvents() {
     event.target.value = ''; // 清掉才能連續選同一個檔
     if (file) importBackup(file);
   };
-  $('#sleep').onchange = (event) => setSleep(Number(event.target.value));
+  $('#sleep').onchange = (event) => updateSleep(Number(event.target.value));
   $('#awake').onchange = (event) => {
     state.keepAwake = event.target.checked;
     saveState();
@@ -2259,7 +2458,7 @@ function bindEvents() {
     shuffleOrder = null;
     saveState();
     $('#sleep').value = '0';
-    setSleep(0);
+    updateSleep(0);
     resetLayoutPreferences();
     resetAppearancePreferences();
     $('#shuffleBtn').ariaPressed = 'false';
@@ -2280,11 +2479,10 @@ function bindEvents() {
   $('#ambBtn').hidden = localStorage.getItem(AMBIENT_SEEN_STORE) === '1';
   $('#ambientPagesInstall').hidden = !ON_GITHUB_PAGES;
   $('#ambientLocalInstall').hidden = ON_GITHUB_PAGES;
-  $('#ambBtn').onclick = () => $('#ambDlg').showModal();
+  $('#ambBtn').onclick = () => showSafeDialog($('#ambDlg'), $('#ambBtn'));
   $('#keyBtn').onclick = () => {
-    closeSettings();
     $('#keyIn').value = localStorage.getItem(API_KEY_STORE) || '';
-    $('#keyDlg').showModal();
+    showSafeDialog($('#keyDlg'), $('#keyBtn'));
   };
 
   // 對話框：按了「儲存」才動資料
@@ -2293,11 +2491,13 @@ function bindEvents() {
     const key = $('#keyIn').value.trim();
     if (key) localStorage.setItem(API_KEY_STORE, key);
     else localStorage.removeItem(API_KEY_STORE);
-    say(key ? '金鑰已儲存。' : '金鑰已清除。');
+    const message = key ? '金鑰已儲存。' : '金鑰已清除。';
+    $('#settingsKeyStatus').textContent = message;
+    say(message);
   };
   $('#renameBtn').onclick = () => {
     $('#nameIn').value = findList(state.current)?.name ?? '';
-    $('#nameDlg').showModal();
+    showSafeDialog($('#nameDlg'), $('#renameBtn'));
   };
   $('#nameDlg').onclose = () => {
     if ($('#nameDlg').returnValue === 'save') renameCurrentList($('#nameIn').value.trim());

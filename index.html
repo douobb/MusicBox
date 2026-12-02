@@ -29,8 +29,9 @@
         id="sleepQuickBtn"
         class="ic"
         type="button"
-        aria-controls="menu"
+        aria-controls="sleepDlg"
         aria-expanded="false"
+        aria-haspopup="dialog"
         aria-label="設定睡眠定時"
         title="設定睡眠定時"
       >
@@ -45,94 +46,112 @@
         type="button"
         aria-controls="menu"
         aria-expanded="false"
+        aria-haspopup="dialog"
         aria-label="設定中心"
         title="設定中心"
       >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="5" cy="12" r="2" />
-          <circle cx="12" cy="12" r="2" />
-          <circle cx="19" cy="12" r="2" />
+        <svg class="line" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" />
+          <path d="m19.4 15 .1.1a1.6 1.6 0 0 1-2.3 2.3l-.1-.1a1.6 1.6 0 0 0-2.7 1.1v.2a1.6 1.6 0 0 1-3.2 0v-.2a1.6 1.6 0 0 0-2.7-1.1l-.1.1a1.6 1.6 0 0 1-2.3-2.3l.1-.1a1.6 1.6 0 0 0-1.1-2.7h-.2a1.6 1.6 0 0 1 0-3.2h.2a1.6 1.6 0 0 0 1.1-2.7l-.1-.1a1.6 1.6 0 0 1 2.3-2.3l.1.1a1.6 1.6 0 0 0 2.7-1.1v-.2a1.6 1.6 0 0 1 3.2 0v.2a1.6 1.6 0 0 0 2.7 1.1l.1-.1a1.6 1.6 0 0 1 2.3 2.3l-.1.1a1.6 1.6 0 0 0 1.1 2.7h.2a1.6 1.6 0 0 1 0 3.2h-.2a1.6 1.6 0 0 0-1.1 2.7Z" />
         </svg>
       </button>
     </header>
 
-    <section id="menu" class="settings-center" aria-labelledby="settingsHeading" hidden>
-      <div class="settings-heading">
-        <div>
+    <dialog id="menu" aria-labelledby="settingsHeading">
+      <div class="settings-shell">
+        <div class="settings-heading">
           <h2 id="settingsHeading">設定中心</h2>
+          <button id="settingsCloseBtn" class="ic" type="button" aria-label="關閉設定中心" title="關閉設定中心">
+            <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          </button>
         </div>
-        <button id="settingsCloseBtn" class="ic" type="button" aria-label="關閉設定中心" title="關閉設定中心">
-          <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-        </button>
-      </div>
-      <div class="settings-groups">
-        <fieldset class="settings-group">
-          <legend>外觀與效能</legend>
-          <label for="backgroundMode">背景</label>
-          <select id="backgroundMode" aria-label="背景模式">
-            <option value="live">即時 MV（不支援時顯示封面）</option>
-            <option value="cover">靜態封面</option>
-            <option value="solid">純色</option>
-          </select>
-          <label>
-            玻璃效果
-            <input id="glassEffect" type="checkbox" />
-          </label>
-          <label>
-            背景模糊
-            <input id="backgroundBlur" type="checkbox" />
-          </label>
-          <button id="lowResourceBtn" type="button" aria-pressed="false">套用低資源設定</button>
-          <p class="c">低資源設定會改用封面並關閉玻璃與背景模糊；頂列可安裝背景光擴充功能。</p>
-          <p id="ambientUpdateNote" class="c" role="status" aria-live="polite" hidden>
-            偵測到舊版背景光擴充功能。舊版無法接收停用指令，背景模式切換不會停止它的取樣；請更新並重新載入新版擴充功能。
-          </p>
-          <button id="layoutResetBtn" type="button">還原版面</button>
-          <button id="installBtn" type="button" hidden>安裝成獨立 App</button>
-        </fieldset>
-        <fieldset class="settings-group">
-          <legend>播放與歌詞</legend>
-          <label>
-            睡眠定時
-            <select id="sleep">
-              <option value="0">關閉</option>
-              <option value="15">15 分鐘</option>
-              <option value="30">30 分鐘</option>
-              <option value="45">45 分鐘</option>
-              <option value="60">60 分鐘</option>
-              <option value="90">90 分鐘</option>
-            </select>
-          </label>
-          <label>
-            播放時螢幕保持亮著
-            <input id="awake" type="checkbox" />
-          </label>
-          <p id="awakeNote" class="c" hidden>這個網址不是加密連線，瀏覽器不提供螢幕保持亮著的功能</p>
-          <label title="每播一首歌，會把歌名和歌手名傳給歌詞庫 lrclib.net 去查；關掉就不查">
-            顯示歌詞
-            <input id="lyricsOn" type="checkbox" />
-          </label>
-        </fieldset>
-        <fieldset class="settings-group">
-          <legend>YouTube API</legend>
-          <p class="c">API 金鑰只保存在這個瀏覽器，不會放進歌單備份。</p>
-          <button id="keyBtn" type="button">YouTube 金鑰設定</button>
-        </fieldset>
-        <fieldset class="settings-group">
-          <legend>資料與備份</legend>
-          <div class="settings-actions">
-            <button id="exportBtn" type="button">匯出歌單備份</button>
-            <button id="importBtn" type="button">匯入歌單備份</button>
-            <input id="importFile" type="file" accept=".json,application/json" hidden />
+        <div class="settings-layout">
+          <div id="settingsTabs" role="tablist" aria-label="設定分類" aria-orientation="vertical">
+            <button id="settingsTabAppearance" type="button" role="tab" aria-controls="settingsPanelAppearance" aria-selected="true" tabindex="0">外觀與效能</button>
+            <button id="settingsTabPlayback" type="button" role="tab" aria-controls="settingsPanelPlayback" aria-selected="false" tabindex="-1">播放與歌詞</button>
+            <button id="settingsTabYoutube" type="button" role="tab" aria-controls="settingsPanelYoutube" aria-selected="false" tabindex="-1">YouTube API</button>
+            <button id="settingsTabData" type="button" role="tab" aria-controls="settingsPanelData" aria-selected="false" tabindex="-1">資料與備份</button>
           </div>
-        </fieldset>
+          <div id="settingsPanels">
+            <section id="settingsPanelAppearance" role="tabpanel" aria-labelledby="settingsTabAppearance" tabindex="0">
+              <fieldset class="settings-group">
+                <legend>外觀與效能</legend>
+                <label>背景模式
+                  <select id="backgroundMode">
+                    <option value="live">即時 MV</option>
+                    <option value="cover">靜態封面</option>
+                    <option value="solid">純色</option>
+                  </select>
+                </label>
+                <label>玻璃效果<input id="glassEffect" type="checkbox" /></label>
+                <label>背景模糊<input id="backgroundBlur" type="checkbox" /></label>
+                <button id="lowResourceBtn" type="button" aria-pressed="false">套用低資源設定</button>
+                <p class="c">低資源設定會改用封面並關閉玻璃與背景模糊；頂列可安裝背景光擴充功能。</p>
+                <p id="ambientUpdateNote" class="c" role="status" aria-live="polite" hidden>
+                  偵測到舊版背景光擴充功能。舊版無法接收停用指令，背景模式切換不會停止它的取樣；請更新並重新載入新版擴充功能。
+                </p>
+                <div class="settings-actions">
+                  <button id="layoutResetBtn" type="button">還原版面</button>
+                  <button id="installBtn" type="button" hidden>安裝成獨立 App</button>
+                </div>
+              </fieldset>
+            </section>
+            <section id="settingsPanelPlayback" role="tabpanel" aria-labelledby="settingsTabPlayback" tabindex="0" hidden>
+              <fieldset class="settings-group">
+                <legend>播放與歌詞</legend>
+                <div class="sleep-setting">
+                  <span>睡眠定時</span>
+                  <button id="sleepSettingsBtn" type="button" aria-haspopup="dialog" aria-controls="sleepDlg" aria-expanded="false">設定睡眠定時</button>
+                </div>
+                <label>播放時螢幕保持亮著<input id="awake" type="checkbox" /></label>
+                <p id="awakeNote" class="c" hidden>這個網址不是加密連線，瀏覽器不提供螢幕保持亮著的功能</p>
+                <label title="每播一首歌，會把歌名和歌手名傳給歌詞庫 lrclib.net 去查；關掉就不查">顯示歌詞<input id="lyricsOn" type="checkbox" /></label>
+              </fieldset>
+            </section>
+            <section id="settingsPanelYoutube" role="tabpanel" aria-labelledby="settingsTabYoutube" tabindex="0" hidden>
+              <fieldset class="settings-group">
+                <legend>YouTube API</legend>
+                <p class="c">API 金鑰只保存在這個瀏覽器，不會放進歌單備份。</p>
+                <button id="keyBtn" type="button">YouTube 金鑰設定</button>
+                <p id="settingsKeyStatus" class="c settings-status" role="status"></p>
+              </fieldset>
+            </section>
+            <section id="settingsPanelData" role="tabpanel" aria-labelledby="settingsTabData" tabindex="0" hidden>
+              <fieldset class="settings-group">
+                <legend>資料與備份</legend>
+                <div class="settings-actions">
+                  <button id="exportBtn" type="button">匯出歌單備份</button>
+                  <button id="importBtn" type="button">匯入歌單備份</button>
+                  <input id="importFile" type="file" accept=".json,application/json" hidden />
+                </div>
+                <div class="settings-reset">
+                  <button id="settingsResetBtn" type="button">還原設定預設值</button>
+                  <p class="c">重設版面、背景偏好、睡眠定時、隨機／循環、螢幕常亮與歌詞顯示；保留逐曲歌詞對時、歌單、播放位置及 API 金鑰。</p>
+                </div>
+                <p id="settingsStatus" class="c settings-status" role="status" aria-live="polite"></p>
+              </fieldset>
+            </section>
+          </div>
+        </div>
       </div>
-      <div class="settings-reset">
-        <button id="settingsResetBtn" type="button">還原設定預設值</button>
-        <p class="c">重設版面、背景偏好、睡眠定時、隨機／循環、螢幕常亮與歌詞顯示；保留逐曲歌詞對時、歌單、播放位置及 API 金鑰。</p>
-      </div>
-      <p id="settingsStatus" class="c settings-status" role="status" aria-live="polite"></p>
-    </section>
+    </dialog>
+
+    <dialog id="sleepDlg" aria-labelledby="sleepHeading">
+      <form method="dialog">
+        <h2 id="sleepHeading">睡眠定時</h2>
+        <label class="sleep-dialog-label" for="sleep">停止播放</label>
+        <select id="sleep" aria-describedby="sleepStatus">
+          <option value="0">關閉</option>
+          <option value="15">15 分鐘</option>
+          <option value="30">30 分鐘</option>
+          <option value="45">45 分鐘</option>
+          <option value="60">60 分鐘</option>
+          <option value="90">90 分鐘</option>
+        </select>
+        <p id="sleepStatus" class="c" role="status" aria-live="polite"></p>
+        <p class="actions"><button id="sleepCloseBtn" class="pri" value="close">完成</button></p>
+      </form>
+    </dialog>
 
     <main>
       <!-- 歌單（預設在左欄上） -->
