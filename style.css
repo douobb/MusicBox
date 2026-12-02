@@ -75,7 +75,7 @@ ol {
 }
 
 /* ---------- 背景 ----------
-   沒播放時是彩色光暈；播放時疊上那首歌封面的模糊放大版；裝了背景光擴充功能的瀏覽器改疊影片的即時畫面 */
+   即時 MV 模式優先使用擴充功能畫面，未連上時退回封面；另可選靜態封面或純色 */
 #amb {
   position: fixed;
   inset: 0;
@@ -85,6 +85,10 @@ ol {
     radial-gradient(60vmax 60vmax at 10% 5%, #3848d6 0%, transparent 60%),
     radial-gradient(50vmax 50vmax at 92% 15%, #a836cf 0%, transparent 60%),
     radial-gradient(60vmax 60vmax at 60% 105%, #0e9aa8 0%, transparent 60%), #080a18;
+}
+
+#amb[data-mode='solid'] {
+  background: #080a18;
 }
 
 #art,
@@ -107,6 +111,11 @@ ol {
   object-fit: cover;
 }
 
+:root[data-background-blur='off'] #art,
+:root[data-background-blur='off'] #live {
+  filter: saturate(1.8) brightness(0.45);
+}
+
 /* ---------- 版面 ---------- */
 header {
   display: flex;
@@ -117,6 +126,10 @@ header {
 
 #sleepInfo {
   margin-left: auto;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 #ambBtn {
@@ -373,6 +386,13 @@ dialog,
   color: var(--text);
 }
 
+:root[data-glass='off'] section,
+:root[data-glass='off'] dialog,
+:root[data-glass='off'] #menu {
+  background: rgba(16, 18, 36, 0.96);
+  backdrop-filter: none;
+}
+
 /* ---------- 按鈕與輸入 ---------- */
 button {
   font: inherit;
@@ -558,6 +578,85 @@ select:focus-visible {
   margin-left: auto;
 }
 
+.track-actions-trigger {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 23px;
+  line-height: 1;
+}
+
+#trackActionsDlg {
+  max-width: 400px;
+}
+
+.track-actions-title {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: 20px;
+}
+
+.track-actions-detail,
+.track-action-note,
+.track-action-status {
+  margin: 0;
+}
+
+.track-order-actions,
+.track-move-actions,
+.track-actions-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.track-order-actions {
+  margin-top: 16px;
+}
+
+.track-order-actions button {
+  flex: 1;
+  min-height: 44px;
+}
+
+.track-action-note {
+  min-height: 1.5em;
+  margin-top: 6px;
+}
+
+.track-move-label {
+  display: block;
+  margin: 14px 0 6px;
+}
+
+.track-move-actions select {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.track-move-actions button,
+.track-actions-footer button {
+  min-height: 44px;
+}
+
+.track-action-status {
+  min-height: 1.5em;
+  margin-top: 6px;
+}
+
+.track-actions-footer {
+  justify-content: space-between;
+  margin-top: 14px;
+}
+
+.track-delete-btn {
+  color: var(--hot);
+}
+
 /* 貼播放清單連結時，結果最上面那顆「全部加入」 */
 .row .all {
   flex: 1;
@@ -741,16 +840,26 @@ select:focus-visible {
 
 /* ---------- 選單與對話框 ---------- */
 #menu {
-  inset: 58px 14px auto auto;
-  width: 250px;
-  margin: 0;
-  padding: 10px;
+  flex: none;
+  width: calc(100% - 28px);
+  max-width: 1500px;
+  min-height: 0;
+  max-height: min(45vh, 520px);
+  max-height: min(45dvh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 14px 12px;
+  padding: 14px 16px;
 }
 
-#menu:popover-open {
+#menu[hidden] {
+  display: none;
+}
+
+#menu:not([hidden]) {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 12px;
 }
 
 #menu button {
@@ -758,17 +867,91 @@ select:focus-visible {
   text-align: left;
 }
 
+#menu .settings-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#menu .settings-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 17px;
+}
+
+#settingsCloseBtn {
+  text-align: center;
+}
+
+#menu .settings-groups {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 10px;
+}
+
+#menu .settings-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+#menu .settings-group legend {
+  padding: 0 6px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+#menu .settings-group .c {
+  margin: 0;
+  padding: 0;
+}
+
 #menu label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 2px 0 2px 14px;
+  gap: 10px;
+  padding: 0;
 }
 
+#menu label select {
+  width: auto;
+  max-width: 160px;
+}
+
+#menu label input[type='checkbox'] {
+  flex: none;
+}
+
+#menu .settings-actions {
+  display: grid;
+  gap: 6px;
+}
+
+#menu .settings-reset {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+#menu .settings-reset .c,
 #menu p {
   margin: 0;
-  padding: 0 14px;
+  padding: 0;
+}
+
+#menu .settings-status:empty {
+  display: none;
 }
 
 dialog {
@@ -889,6 +1072,10 @@ dialog code {
 
 /* 窄視窗與手機：單欄。播放器黏在畫面上方，下面的歌單怎麼捲它都在 */
 @media (max-width: 900px) {
+  #menu .settings-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   main {
     grid-template-columns: 1fr;
     grid-template-areas:
@@ -915,6 +1102,28 @@ dialog code {
   }
 }
 
+@media (max-width: 620px) {
+  #menu {
+    width: calc(100% - 16px);
+    margin-inline: 8px;
+    padding: 12px;
+  }
+
+  #menu .settings-groups {
+    grid-template-columns: 1fr;
+  }
+
+  #menu .settings-reset {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  #sleepInfo {
+    max-width: 92px;
+    font-size: 11px;
+  }
+}
+
 /* 觸控裝置：iPhone 會在字小於 16px 的輸入框自動把整頁放大，所以把字放到 16px */
 @media (pointer: coarse) {
   input,
@@ -929,7 +1138,7 @@ dialog code {
 }
 
 /* 迷你模式：視窗高度很矮時只留畫面、歌名和控制鈕 */
-@media (max-height: 520px) {
+@media (pointer: fine) and (max-height: 520px) {
   header,
   footer,
   main > .split,
@@ -1007,7 +1216,7 @@ dialog code {
 }
 
 /* 迷你模式下頂列原本整個藏起來，但沒有標題列時視窗會沒地方抓，所以留一條細的 */
-@media (max-height: 520px) {
+@media (pointer: fine) and (max-height: 520px) {
   :where(.wco) {
     header {
       display: flex;
@@ -1026,6 +1235,55 @@ dialog code {
   }
 }
 
+/* 短版觸控螢幕（多半是手機橫向）保留可捲動的流式頁面與搜尋／設定入口，不套桌面迷你播放器。 */
+@media (pointer: coarse) and (max-height: 520px) {
+  body {
+    display: block;
+    height: auto;
+    min-height: 100vh;
+  }
+
+  header {
+    display: flex;
+  }
+
+  footer,
+  main > .split,
+  .grip {
+    display: none;
+  }
+
+  main {
+    display: grid;
+    flex: none;
+    min-height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas:
+      'player'
+      'find'
+      'lists'
+      'tracks';
+  }
+
+  .scroll {
+    flex: none;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  #playerPanel {
+    position: static;
+  }
+
+  #playerBox {
+    flex: none;
+    min-height: 0;
+    max-height: none;
+    aspect-ratio: 16 / 9;
+  }
+}
+
 /* 系統設定了「減少透明度」時改成不透明面板 */
 @media (prefers-reduced-transparency: reduce) {
   section,
@@ -1033,5 +1291,11 @@ dialog code {
   #menu {
     background: #161a30;
     backdrop-filter: none;
+  }
+
+  :root[data-glass='off'] section,
+  :root[data-glass='off'] dialog,
+  :root[data-glass='off'] #menu {
+    background: #161a30;
   }
 }

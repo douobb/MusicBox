@@ -25,7 +25,29 @@
       <span id="sleepInfo" class="c" role="status"></span>
       <!-- 背景光擴充功能的安裝入口：擴充功能開始傳畫面之後就收起來（app.js 的「即時背景」段） -->
       <button id="ambBtn" type="button" title="裝一個 Chrome 擴充功能，背景就會即時跟著 MV 變色">安裝背景光</button>
-      <button id="menuBtn" class="ic" type="button" popovertarget="menu" aria-label="更多功能" title="更多功能">
+      <button
+        id="sleepQuickBtn"
+        class="ic"
+        type="button"
+        aria-controls="menu"
+        aria-expanded="false"
+        aria-label="設定睡眠定時"
+        title="設定睡眠定時"
+      >
+        <svg class="line" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="13" r="8" />
+          <path d="M12 9v4l3 2M9 2h6M12 2v3" />
+        </svg>
+      </button>
+      <button
+        id="menuBtn"
+        class="ic"
+        type="button"
+        aria-controls="menu"
+        aria-expanded="false"
+        aria-label="設定中心"
+        title="設定中心"
+      >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="5" cy="12" r="2" />
           <circle cx="12" cy="12" r="2" />
@@ -34,34 +56,83 @@
       </button>
     </header>
 
-    <div id="menu" popover>
-      <button id="installBtn" type="button" hidden>安裝成獨立 App</button>
-      <button id="exportBtn" type="button">匯出歌單備份</button>
-      <button id="importBtn" type="button">匯入歌單備份</button>
-      <input id="importFile" type="file" accept=".json,application/json" hidden />
-      <label>
-        睡眠定時
-        <select id="sleep">
-          <option value="0">關閉</option>
-          <option value="15">15 分鐘</option>
-          <option value="30">30 分鐘</option>
-          <option value="45">45 分鐘</option>
-          <option value="60">60 分鐘</option>
-          <option value="90">90 分鐘</option>
-        </select>
-      </label>
-      <label>
-        播放時螢幕保持亮著
-        <input id="awake" type="checkbox" />
-      </label>
-      <p id="awakeNote" class="c" hidden>這個網址不是加密連線，瀏覽器不提供螢幕保持亮著的功能</p>
-      <label title="每播一首歌，會把歌名和歌手名傳給歌詞庫 lrclib.net 去查；關掉就不查">
-        顯示歌詞
-        <input id="lyricsOn" type="checkbox" />
-      </label>
-      <button id="layoutResetBtn" type="button">還原版面</button>
-      <button id="keyBtn" type="button">YouTube 金鑰設定</button>
-    </div>
+    <section id="menu" class="settings-center" aria-labelledby="settingsHeading" hidden>
+      <div class="settings-heading">
+        <div>
+          <h2 id="settingsHeading">設定中心</h2>
+        </div>
+        <button id="settingsCloseBtn" class="ic" type="button" aria-label="關閉設定中心" title="關閉設定中心">
+          <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div class="settings-groups">
+        <fieldset class="settings-group">
+          <legend>外觀與效能</legend>
+          <label for="backgroundMode">背景</label>
+          <select id="backgroundMode" aria-label="背景模式">
+            <option value="live">即時 MV（不支援時顯示封面）</option>
+            <option value="cover">靜態封面</option>
+            <option value="solid">純色</option>
+          </select>
+          <label>
+            玻璃效果
+            <input id="glassEffect" type="checkbox" />
+          </label>
+          <label>
+            背景模糊
+            <input id="backgroundBlur" type="checkbox" />
+          </label>
+          <button id="lowResourceBtn" type="button" aria-pressed="false">套用低資源設定</button>
+          <p class="c">低資源設定會改用封面並關閉玻璃與背景模糊；頂列可安裝背景光擴充功能。</p>
+          <p id="ambientUpdateNote" class="c" role="status" aria-live="polite" hidden>
+            偵測到舊版背景光擴充功能。舊版無法接收停用指令，背景模式切換不會停止它的取樣；請更新並重新載入新版擴充功能。
+          </p>
+          <button id="layoutResetBtn" type="button">還原版面</button>
+          <button id="installBtn" type="button" hidden>安裝成獨立 App</button>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>播放與歌詞</legend>
+          <label>
+            睡眠定時
+            <select id="sleep">
+              <option value="0">關閉</option>
+              <option value="15">15 分鐘</option>
+              <option value="30">30 分鐘</option>
+              <option value="45">45 分鐘</option>
+              <option value="60">60 分鐘</option>
+              <option value="90">90 分鐘</option>
+            </select>
+          </label>
+          <label>
+            播放時螢幕保持亮著
+            <input id="awake" type="checkbox" />
+          </label>
+          <p id="awakeNote" class="c" hidden>這個網址不是加密連線，瀏覽器不提供螢幕保持亮著的功能</p>
+          <label title="每播一首歌，會把歌名和歌手名傳給歌詞庫 lrclib.net 去查；關掉就不查">
+            顯示歌詞
+            <input id="lyricsOn" type="checkbox" />
+          </label>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>YouTube API</legend>
+          <p class="c">API 金鑰只保存在這個瀏覽器，不會放進歌單備份。</p>
+          <button id="keyBtn" type="button">YouTube 金鑰設定</button>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>資料與備份</legend>
+          <div class="settings-actions">
+            <button id="exportBtn" type="button">匯出歌單備份</button>
+            <button id="importBtn" type="button">匯入歌單備份</button>
+            <input id="importFile" type="file" accept=".json,application/json" hidden />
+          </div>
+        </fieldset>
+      </div>
+      <div class="settings-reset">
+        <button id="settingsResetBtn" type="button">還原設定預設值</button>
+        <p class="c">重設版面、背景偏好、睡眠定時、隨機／循環、螢幕常亮與歌詞顯示；保留逐曲歌詞對時、歌單、播放位置及 API 金鑰。</p>
+      </div>
+      <p id="settingsStatus" class="c settings-status" role="status" aria-live="polite"></p>
+    </section>
 
     <main>
       <!-- 歌單（預設在左欄上） -->
@@ -222,17 +293,19 @@
       <form method="dialog">
         <h2>讓背景跟著 MV 變色</h2>
         <p class="c">
-          裝一個 Chrome 擴充功能，背景就會即時跟著影片畫面變色。沒裝的話，背景用歌曲封面的顏色。只支援電腦版 Chrome。
+          電腦版 Chrome 可用背景光擴充功能讀取 MV 色彩。未安裝、失效或不支援的影片會回退到封面；背景模式關閉時，新版擴充會停止取樣。
         </p>
         <ol>
-          <li><a href="https://music-box-two-ecru.vercel.app/music-box-ambient.zip">下載安裝檔</a>，解壓縮</li>
-          <li>在 Chrome 網址列貼上 <code>chrome://extensions</code>，按 Enter</li>
-          <li>打開右上角的「開發人員模式」</li>
-          <li>按「載入未封裝項目」，選剛才解壓縮出來的 <code>music-box-ambient</code> 資料夾</li>
-          <li>回到這個頁面重新整理，播一首歌</li>
+          <li>在 Chrome 網址列貼上 <code>chrome://extensions</code>，按 Enter，再打開「開發人員模式」</li>
+          <li id="ambientLocalInstall">按「載入未封裝項目」，選本專案內的 <code>ambient-extension</code> 資料夾</li>
+          <li id="ambientPagesInstall" hidden>
+            <a href="music-box-ambient.zip" download>下載背景光擴充功能</a>並解壓縮，再按「載入未封裝項目」選取解壓後的資料夾
+          </li>
+          <li>若已安裝舊版，請在擴充功能頁重新載入新版，或移除舊版後載入新版資料夾</li>
+          <li>回到這個頁面重新整理，並選擇「即時 MV」</li>
         </ol>
         <p class="c">
-          擴充功能只在 Music Box 的頁面裡運作：把影片畫面縮成 16×9 個色塊交給頁面，不連網，也不儲存任何東西。
+          新版擴充功能只在 Music Box 的頁面裡運作：取得使用者選擇的即時模式後，才把影片畫面縮成 16×9 色塊交給頁面；不連網，也不儲存任何東西。
         </p>
         <p class="actions">
           <button class="pri" value="close">關閉</button>
@@ -249,6 +322,26 @@
           <button value="cancel" formnovalidate>取消</button>
         </p>
       </form>
+    </dialog>
+
+    <dialog id="trackActionsDlg" aria-labelledby="trackActionsTitle">
+      <h2 id="trackActionsTitle" class="track-actions-title">歌曲操作</h2>
+      <p id="trackActionsDetail" class="c track-actions-detail"></p>
+      <div class="track-order-actions" aria-label="調整歌曲順序">
+        <button id="trackUpBtn" type="button">上移</button>
+        <button id="trackDownBtn" type="button">下移</button>
+      </div>
+      <p id="trackOrderNote" class="c track-action-note"></p>
+      <label class="track-move-label" for="trackMoveTarget">移至其他歌單</label>
+      <div class="track-move-actions">
+        <select id="trackMoveTarget" aria-label="選擇目的歌單"></select>
+        <button id="trackMoveBtn" class="pri" type="button">移動</button>
+      </div>
+      <p id="trackActionStatus" class="c track-action-status" role="status" aria-live="polite"></p>
+      <div class="track-actions-footer">
+        <button id="trackDeleteBtn" class="track-delete-btn" type="button">移除歌曲</button>
+        <button id="trackActionsCloseBtn" type="button">關閉</button>
+      </div>
     </dialog>
 
     <script src="app.js"></script>

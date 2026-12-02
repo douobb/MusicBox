@@ -6,7 +6,6 @@ the revision the client last saw, so a device holding stale data cannot overwrit
 
 Usage: pythonw serve.pyw [port] [data_dir]   (both optional; tests pass their own so they never touch real data)
 """
-import functools
 import http.server
 import json
 import os
@@ -14,13 +13,25 @@ import re
 import sys
 import threading
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-DATA_DIR = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "data")
+HERE = os.path.realpath(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(HERE, "data")
 STORE = os.path.join(DATA_DIR, "playlists.json")
 API = "/api/playlists"
 MAX_BODY = 5 * 1024 * 1024
 VIDEO_ID = re.compile(r"[\w-]{11}", re.ASCII)
+# Only these files are needed to run the local player. In particular, do not let the built-in static handler expose
+# source notes, data, the extension source, or arbitrary files added to this directory later.
+STATIC_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/manifest.json": ("manifest.json", "application/manifest+json; charset=utf-8"),
+    "/icons/icon-180.png": ("icons/icon-180.png", "image/png"),
+    "/icons/icon-192.png": ("icons/icon-192.png", "image/png"),
+    "/icons/icon-512.png": ("icons/icon-512.png", "image/png"),
+    "/icons/music-box.ico": ("icons/music-box.ico", "image/vnd.microsoft.icon"),
+}
 # Only answer when addressed by a name we expect: a bare machine name (localhost, or the Tailscale short name such as
 # "node"), 127.0.0.1, or this machine's full Tailscale name. A hostile web page that points its own domain at 127.0.0.1
 # (DNS rebinding) arrives with that dotted domain in the Host header and is refused.
@@ -74,7 +85,7 @@ def clean(playlists):
     return out
 
 
-class Handler(http.server.SimpleHTTPRequestHandler):
+class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # pythonw has no stderr; the default logger would crash every request
 
@@ -83,12 +94,42 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def send_json(self, code, obj):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self._finish_payload(body)
+
+    def _finish_payload(self, body, content_type=None, extra_headers=None):
+        if content_type:
+            self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        for name, value in extra_headers or ():
+            self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def serve_static(self):
+        """Serve one explicitly listed asset; never delegate a miss to SimpleHTTPRequestHandler."""
+        path = self.path.partition("?")[0]
+        asset = STATIC_FILES.get(path)
+        if asset is None:
+            return self.send_json(404, {"error": "not found"})
+
+        relative_path, content_type = asset
+        file_path = os.path.join(HERE, relative_path)
+        try:
+            # Resolve the allowlisted path and ensure neither it nor a parent directory can escape via a symlink.
+            resolved = os.path.realpath(file_path)
+            if os.path.normcase(resolved) != os.path.normcase(os.path.abspath(file_path)) or not os.path.isfile(resolved):
+                return self.send_json(404, {"error": "not found"})
+            with open(resolved, "rb") as f:
+                body = f.read()
+        except (OSError, ValueError):
+            return self.send_json(404, {"error": "not found"})
+
+        self.send_response(200)
+        self._finish_payload(body, content_type)
 
     def host_ok(self):
         return bool(ALLOWED_HOST.fullmatch(self.headers.get("Host", "")))
@@ -96,11 +137,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if not self.host_ok():
             return self.send_json(403, {"error": "unexpected host"})
-        if self.path.split("?")[0] != API:
-            return super().do_GET()
+        if self.path.partition("?")[0] != API:
+            return self.serve_static()
         with lock:
             store = read_store()
         return self.send_json(200, store)
+
+    def do_HEAD(self):
+        if not self.host_ok():
+            return self.send_json(403, {"error": "unexpected host"})
+        if self.path.partition("?")[0] == API:
+            body = json.dumps({"error": "method not allowed"}, ensure_ascii=False).encode("utf-8")
+            self.send_response(405)
+            return self._finish_payload(body, "application/json; charset=utf-8", (("Allow", "GET, PUT"),))
+        return self.serve_static()
 
     def do_PUT(self):
         if not self.host_ok():
@@ -132,4 +182,8 @@ class Server(http.server.ThreadingHTTPServer):
 
 
 if __name__ == "__main__":
-    Server(("127.0.0.1", PORT), functools.partial(Handler, directory=HERE)).serve_forever()
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    if len(sys.argv) > 2:
+        DATA_DIR = sys.argv[2]
+        STORE = os.path.join(DATA_DIR, "playlists.json")
+    Server(("127.0.0.1", port), Handler).serve_forever()

@@ -7,5 +7,10 @@ serve.pyw
 README.md
 LICENSE
 docs/
+TODO.md
+.codex-attachments/
+.github/
+scripts/
+tests/
 .prettierrc.json
 .ruff_cache/

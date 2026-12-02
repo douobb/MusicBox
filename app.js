@@ -18,16 +18,24 @@
 
 /* ========== 常數 ========== */
 
-// localStorage 的鍵名是使用者資料的契約，上線後不可改名
-const STORE_KEY = 'musicbox.v1';
-const API_KEY_STORE = 'musicbox.ytkey';
-const SYNC_REV_STORE = 'musicbox.syncrev';
+// 同一個 GitHub Pages 網域可能有多個專案，依 app.js 所在目錄區分鍵名；既有本機與舊站保持原鍵名。
+const ON_GITHUB_PAGES = location.hostname.endsWith('.github.io');
+const STORAGE_PREFIX = ON_GITHUB_PAGES
+  ? `musicbox.pages.${encodeURIComponent(new URL('./', document.currentScript.src).pathname)}.`
+  : 'musicbox.';
+const STORE_KEY = `${STORAGE_PREFIX}v1`;
+const API_KEY_STORE = `${STORAGE_PREFIX}ytkey`;
+const SYNC_REV_STORE = `${STORAGE_PREFIX}syncrev`;
 /** 這台裝置上自己排的版面（不跟別台同步，每台螢幕大小不同） */
-const LAYOUT_STORE = 'musicbox.layout2';
+const LAYOUT_STORE = `${STORAGE_PREFIX}layout2`;
 /** 第一版的版面設定：格子的排法不同（上下疊的那欄在右邊），不沿用，讀到就清掉 */
-const LAYOUT_STORE_OLD = 'musicbox.layout';
+const LAYOUT_STORE_OLD = `${STORAGE_PREFIX}layout`;
 /** 這個瀏覽器的背景光擴充功能運作過（'1'）：頂列的安裝入口就不再顯示 */
-const AMBIENT_SEEN_STORE = 'musicbox.ambient';
+const AMBIENT_SEEN_STORE = `${STORAGE_PREFIX}ambient`;
+/** 外觀偏好獨立儲存，不改動歌單與播放狀態的既有結構 */
+const APPEARANCE_STORE = `${STORAGE_PREFIX}appearance`;
+const APPEARANCE_MODES = ['live', 'cover', 'solid'];
+const DEFAULT_APPEARANCE = { background: 'live', glass: true, blur: true };
 
 // 歌單在電腦上的共用存檔（serve.pyw 提供）
 const SYNC_URL = 'api/playlists';
@@ -60,6 +68,8 @@ const TINT_SCALE = 8;
 const TINT_DEBOUNCE_MS = 200;
 // 即時背景：背景光擴充功能（ambient-extension 資料夾）從播放器的框裡傳畫面顏色出來
 const LIVE_ORIGIN = 'https://www.youtube.com';
+const AMBIENT_PROTOCOL_VERSION = 2;
+const AMBIENT_FRAME_CAPABILITY = 'rgba-frames';
 /** 一張畫面最多收幾個色塊，超過就當成不是擴充功能傳的 */
 const LIVE_MAX_CELLS = 64 * 64;
 /** 多久沒收到就當作斷了，退回用封面 */
@@ -89,6 +99,13 @@ const LAYOUT_KEY_STEP = 16;
 
 const $ = (selector) => document.querySelector(selector);
 
+function createAmbientSession() {
+  const values = new Uint32Array(4);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(values);
+  else for (let i = 0; i < values.length; i++) values[i] = Math.floor(Math.random() * 0xffffffff);
+  return [...values].map((value) => value.toString(16)).join('-');
+}
+
 /** 建一個元素：props 直接設成屬性，children 接在裡面。文字一律走 textContent，不碰 innerHTML。 */
 const el = (tag, props, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -109,6 +126,8 @@ function say(text) {
 
 /** @type {State} */
 let state = loadState();
+/** @type {{background: string, glass: boolean, blur: boolean, restore?: object}} */
+let appearancePrefs = loadAppearanceSettings();
 /** @type {?Playing} 正在播的那首 */
 let now = null;
 /** true 代表 now 是上次關掉前留下的，播放器只先備好、不自動出聲 */
@@ -117,14 +136,23 @@ let resumed = false;
 let shuffleOrder = null;
 /** 歌單內找歌的關鍵字（已轉小寫） */
 let filterText = '';
-/** @type {?Playing} 正在拖的那首 */
+/** @type {?{listId: string, vid: string, track: Track}} 正在拖的那首 */
 let drag = null;
+/** @type {Map<Track, HTMLButtonElement>} 目前顯示的歌曲操作鈕，對話框關閉時用來還焦點 */
+const trackActionButtons = new Map();
+/** @type {?{list: Playlist, track: Track, trigger: HTMLElement}} 共用歌曲操作對話框的目標 */
+let trackActionSelection = null;
 /** 睡眠定時的到期時間（毫秒時間戳），0 是沒開 */
 let sleepAt = 0;
+/** 設定面板關閉時要還焦點的入口 */
+let settingsReturnFocus = null;
+/** 由版面綁定時設定，提供「還原設定預設值」共用 */
+let resetLayoutPreferences = () => {};
 
 let player = null;
 let playerReady = false;
 let isPlaying = false;
+let isVideoPlaying = false;
 let errorStreak = 0;
 
 /** 同步工作排成一條隊伍，前一個做完才做下一個 */
@@ -141,11 +169,22 @@ let installPrompt = null;
 /** 上次算視窗配色時的條件（哪首歌、視窗多大），一樣就不重算 */
 let tintKey = '';
 let tintTimer = 0;
+let tintRevision = 0;
+let tintImage = null;
+let tintImageResolve = null;
 /** 上次收到即時畫面的時間（performance.now()）；0 是沒在收 */
 let liveAt = 0;
 let liveTintAt = 0;
 /** @type {?OffscreenCanvas} 剛收到的那張畫面，還沒跟背景混在一起 */
 let liveFrame = null;
+/** 背景光擴充功能 v2 握手與影格世代；世代改變會丟棄在途影格 */
+let ambientSession = createAmbientSession();
+let ambientGeneration = 0;
+let ambientRequestedMode = 'off';
+let ambientProtocolReady = false;
+let ambientIframe = null;
+let ambientStaleTimer = 0;
+let legacyAmbientDetected = false;
 /**
  * @typedef {{t: number, text: string}} LyricLine t 是這一句從第幾秒開始唱
  * @typedef {{synced: boolean, lines: LyricLine[]}} Lyrics synced 是有沒有時間軸
@@ -156,6 +195,11 @@ let lyrics = null;
 let lyricsFor = '';
 /** 現在亮的是第幾句；-1 是還沒唱到 */
 let lyricsLine = -1;
+let lyricsAbortController = null;
+let lyricsRequestId = 0;
+let lyricsTickTimer = 0;
+let lyricsDirtyWhileHidden = false;
+let hiddenLyricsNote = '';
 
 /** @returns {State} */
 function loadState() {
@@ -166,6 +210,36 @@ function loadState() {
     // 存壞了就當作沒有資料
   }
   return { playlists: [], current: null };
+}
+
+/** @param {?object} saved @returns {{background: string, glass: boolean, blur: boolean, restore?: object}} */
+function normalizeAppearance(saved) {
+  const source = saved && typeof saved === 'object' ? saved : {};
+  const normalizeSnapshot = (value) => {
+    if (!value || typeof value !== 'object' || !APPEARANCE_MODES.includes(value.background)) return null;
+    if (typeof value.glass !== 'boolean' || typeof value.blur !== 'boolean') return null;
+    return { background: value.background, glass: value.glass, blur: value.blur };
+  };
+  const restore = normalizeSnapshot(source.restore);
+  return {
+    background: APPEARANCE_MODES.includes(source.background) ? source.background : DEFAULT_APPEARANCE.background,
+    glass: typeof source.glass === 'boolean' ? source.glass : DEFAULT_APPEARANCE.glass,
+    blur: typeof source.blur === 'boolean' ? source.blur : DEFAULT_APPEARANCE.blur,
+    ...(restore && { restore }),
+  };
+}
+
+/** @returns {{background: string, glass: boolean, blur: boolean, restore?: object}} */
+function loadAppearanceSettings() {
+  try {
+    return normalizeAppearance(JSON.parse(localStorage.getItem(APPEARANCE_STORE)));
+  } catch {
+    return { ...DEFAULT_APPEARANCE };
+  }
+}
+
+function saveAppearanceSettings() {
+  localStorage.setItem(APPEARANCE_STORE, JSON.stringify(appearancePrefs));
 }
 
 function saveState() {
@@ -222,6 +296,7 @@ function renderLists() {
 }
 
 function renderTracks() {
+  trackActionButtons.clear();
   const current = findList(state.current);
   const all = current ? current.tracks : [];
   const shown = filterText ? all.filter(matchesFilter) : all;
@@ -238,6 +313,16 @@ function renderTracks() {
   $('#filter').disabled = !all.length;
   $('#playAll').disabled = !all.length;
   $('#playLabel').textContent = state.shuffle ? '隨機播放' : '播放';
+  if ($('#trackActionsDlg')?.open) syncTrackActionsDialog();
+}
+
+/** @param {Track | undefined} track */
+function syncBackgroundLayers(track = playingTrack()) {
+  const mode = appearancePrefs.background;
+  const showLive = mode === 'live' && Boolean(liveAt);
+  $('#amb').dataset.mode = mode;
+  $('#art').style.opacity = track && mode !== 'solid' && !showLive ? String(ART_OPACITY) : '0';
+  $('#live').style.opacity = showLive ? String(ART_OPACITY) : '0';
 }
 
 function renderNow() {
@@ -245,9 +330,9 @@ function renderNow() {
   $('#nowT').textContent = track ? track.title : '還沒播放';
   $('#nowC').textContent = track?.channel ?? '';
   document.title = track ? `${track.title} · Music Box` : 'Music Box';
-  $('#art').style.backgroundImage = track ? `url("${thumb(track.id)}")` : 'none';
-  // 留兩成讓底下的彩色光暈透出來，封面是灰白色時才不會整片發灰
-  $('#art').style.opacity = track && !liveAt ? String(ART_OPACITY) : '0';
+  $('#art').style.backgroundImage = track && appearancePrefs.background !== 'solid' ? `url("${thumb(track.id)}")` : 'none';
+  // 即時模式尚未連上或剛失聯時退回封面，純色模式則不顯示封面或畫面。
+  syncBackgroundLayers(track);
   $('#shuffleBtn').ariaPressed = String(Boolean(state.shuffle));
   $('#repeatBtn').ariaPressed = String(Boolean(state.repeat));
   $('#awake').checked = keepAwake();
@@ -265,12 +350,12 @@ function renderPlayState() {
 /** @param {Playlist} list @param {Track} track */
 function trackRow(list, track) {
   const playing = now?.listId === list.id && now.vid === track.id;
-  return el(
+  const row = el(
     'li',
     {
       className: 'row' + (playing ? ' on' : ''),
       draggable: true,
-      title: '拖曳可以調整順序，拖到左邊的歌單可以搬過去',
+      title: '拖曳可調整順序；歌曲操作可排序、搬移或移除',
       ...trackDragProps(list, track),
     },
     el(
@@ -280,13 +365,18 @@ function trackRow(list, track) {
       trackText(track),
     ),
     el('button', {
-      className: 'x',
+      className: 'track-actions-trigger',
       type: 'button',
-      ariaLabel: `移除 ${track.title}`,
-      textContent: '✕',
-      onclick: () => removeTrack(list, track),
+      ariaLabel: `歌曲操作：${track.title}`,
+      ariaHasPopup: 'dialog',
+      ariaControls: 'trackActionsDlg',
+      title: '排序、移至其他歌單或移除',
+      textContent: '⋯',
+      onclick: (event) => openTrackActions(list, track, event.currentTarget),
     }),
   );
+  trackActionButtons.set(track, row.lastElementChild);
+  return row;
 }
 
 /** @param {Track} track 歌名加上傳者兩行字 */
@@ -371,31 +461,121 @@ function removeTrack(list, track) {
   render();
 }
 
+/** 開啟單一歌曲操作對話框，讓觸控與鍵盤使用同一組排序、移動和移除功能。 */
+function openTrackActions(list, track, trigger) {
+  trackActionSelection = { list, track, trigger };
+  $('#trackMoveTarget').value = '';
+  syncTrackActionsDialog();
+  $('#trackActionsDlg').showModal();
+  $('#trackActionsCloseBtn').focus();
+}
+
+/** 歌單更新時同步操作狀態；保留仍有效的目的歌單選擇。 */
+function syncTrackActionsDialog() {
+  const selection = trackActionSelection;
+  const list = selection && findList(selection.list.id) === selection.list ? selection.list : null;
+  const track = list?.tracks.includes(selection.track) ? selection.track : null;
+  const title = $('#trackActionsTitle');
+  const detail = $('#trackActionsDetail');
+  const up = $('#trackUpBtn');
+  const down = $('#trackDownBtn');
+  const orderNote = $('#trackOrderNote');
+  const target = $('#trackMoveTarget');
+  const move = $('#trackMoveBtn');
+  const status = $('#trackActionStatus');
+
+  title.textContent = track ? track.title : '歌曲已更新';
+  detail.textContent = track ? `目前在「${list.name}」` : '這首歌已不在原歌單，請關閉後重新選擇。';
+
+  const index = track ? list.tracks.indexOf(track) : -1;
+  const canSort = Boolean(track && !filterText);
+  up.disabled = !canSort || index <= 0;
+  down.disabled = !canSort || index < 0 || index >= list.tracks.length - 1;
+  orderNote.textContent = filterText
+    ? '搜尋中無法判斷完整順序；先清除搜尋，再調整排列。'
+    : '排序會直接套用到目前歌單。';
+
+  const previousTarget = target.value;
+  const options = [el('option', { value: '', textContent: '選擇歌單' })];
+  if (track) {
+    for (const playlist of state.playlists) {
+      if (playlist === list) continue;
+      options.push(el('option', { value: playlist.id, textContent: playlist.name }));
+    }
+  }
+  target.replaceChildren(...options);
+  if ([...target.options].some((option) => option.value === previousTarget)) target.value = previousTarget;
+  target.disabled = !track || options.length === 1;
+  move.disabled = target.disabled || !target.value;
+
+  const selectedDestination = findList(target.value);
+  const duplicate = Boolean(track && selectedDestination?.tracks.some((item) => item.id === track.id));
+  status.textContent = !track
+    ? '歌單資料已更新。'
+    : !state.playlists.some((playlist) => playlist !== list)
+      ? '請先建立另一個歌單，才能移動這首歌。'
+      : duplicate
+        ? `「${selectedDestination.name}」已經有這首歌。`
+        : '';
+  move.disabled ||= duplicate;
+  $('#trackDeleteBtn').disabled = !track;
+}
+
+/** 對話框內以相鄰歌曲定位，維持與拖曳相同的先後順序。 */
+function shiftSelectedTrack(direction) {
+  const selection = trackActionSelection;
+  const list = selection && findList(selection.list.id) === selection.list ? selection.list : null;
+  const track = list?.tracks.includes(selection.track) ? selection.track : null;
+  if (!track || filterText) return;
+  const index = list.tracks.indexOf(track);
+  const target = list.tracks[index + direction];
+  if (!target) return;
+  if (reorderTrack(list, track, target, direction > 0)) {
+    const next = $('#trackUpBtn').disabled ? $('#trackDownBtn') : $('#trackUpBtn');
+    if (!next.disabled) next.focus();
+  }
+}
+
+/** 對話框關閉時，焦點回到原列；若歌曲已移走或刪除，回到搜尋欄。 */
+function restoreTrackActionFocus() {
+  const selection = trackActionSelection;
+  trackActionSelection = null;
+  const button = selection && trackActionButtons.get(selection.track);
+  if (button?.isConnected) button.focus();
+  else if (selection?.trigger?.isConnected && !selection.trigger.disabled) selection.trigger.focus();
+  else if (!$('#renameBtn').hidden && !$('#renameBtn').disabled) $('#renameBtn').focus();
+  else if (!$('#filter').disabled) $('#filter').focus();
+  else $('#newList input').focus();
+}
+
 /** 在同一個歌單裡把一首歌搬到另一首的前面或後面 */
-function reorderTrack(list, vid, targetVid, after) {
-  if (vid === targetVid) return;
-  const from = list.tracks.findIndex((t) => t.id === vid);
-  if (from < 0) return;
-  const [track] = list.tracks.splice(from, 1);
-  const to = list.tracks.findIndex((t) => t.id === targetVid) + (after ? 1 : 0);
+function reorderTrack(list, track, target, after) {
+  if (!track || !target || track === target) return false;
+  const from = list.tracks.indexOf(track);
+  if (from < 0 || !list.tracks.includes(target)) return false;
+  list.tracks.splice(from, 1);
+  const targetIndex = list.tracks.indexOf(target);
+  if (targetIndex < 0) return false;
+  const to = targetIndex + (after ? 1 : 0);
   list.tracks.splice(to, 0, track);
   savePlaylists();
   render();
+  return true;
 }
 
 /** 把一首歌從一個歌單搬到另一個歌單的最後面 */
-function moveTrack(fromId, vid, toId) {
+function moveTrack(fromId, vid, toId, selectedTrack) {
   const from = findList(fromId);
   const to = findList(toId);
-  const track = from?.tracks.find((t) => t.id === vid);
-  if (!track || !to || from === to) return;
+  const track = selectedTrack ?? from?.tracks.find((t) => t.id === vid);
+  if (!track || !from?.tracks.includes(track) || track.id !== vid || !to || from === to) return false;
   if (to.tracks.some((t) => t.id === vid)) {
     say(`「${to.name}」裡已經有這首，沒有搬動。`);
-    return;
+    return false;
   }
   from.tracks = from.tracks.filter((t) => t !== track);
   to.tracks.push(track);
-  if (now?.listId === fromId && now.vid === vid) {
+  if (now?.listId === fromId && now.vid === vid && !from.tracks.some((t) => t.id === vid)) {
     // 正在播的歌被搬走，播放進度跟著它到新歌單
     now.listId = toId;
     state.last = { ...now };
@@ -403,6 +583,7 @@ function moveTrack(fromId, vid, toId) {
   savePlaylists();
   render();
   say(`已搬到「${to.name}」。`);
+  return true;
 }
 
 /* ========== 播放 ========== */
@@ -498,6 +679,7 @@ window.onYouTubeIframeAPIReady = () => {
 
 function onPlayerReady() {
   playerReady = true;
+  bindAmbientIframe();
   if (!now) return;
   if (resumed) player.cueVideoById(now.vid);
   else player.loadVideoById(now.vid);
@@ -505,6 +687,10 @@ function onPlayerReady() {
 
 function onPlayerStateChange(event) {
   isPlaying = event.data === YT.PlayerState.PLAYING || event.data === YT.PlayerState.BUFFERING;
+  isVideoPlaying = event.data === YT.PlayerState.PLAYING;
+  updateAmbientSampling();
+  syncLyricsTicker();
+  if (!isVideoPlaying && !document.hidden) tickLyrics(true);
   renderPlayState();
   updateWakeLock();
   if (event.data === YT.PlayerState.PLAYING) {
@@ -522,6 +708,9 @@ function onPlayerStateChange(event) {
 }
 
 function onPlayerError() {
+  isVideoPlaying = false;
+  updateAmbientSampling();
+  syncLyricsTicker();
   const count = (now && findList(now.listId)?.tracks.length) || 0;
   say('這首無法在這裡播放（上傳者不開放嵌入或已下架），跳下一首。');
   // 整個歌單都壞時停下來，不無限跳
@@ -704,7 +893,7 @@ function endDrag() {
 function trackDragProps(list, track) {
   return {
     ondragstart: (event) => {
-      drag = { listId: list.id, vid: track.id };
+      drag = { listId: list.id, vid: track.id, track };
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('text/plain', track.title);
       // 等下一拍再加：在這裡馬上改樣式，瀏覽器會取消這次拖曳
@@ -725,7 +914,7 @@ function trackDragProps(list, track) {
       const dropped = drag;
       const after = inLowerHalf(event);
       endDrag();
-      if (dropped) reorderTrack(list, dropped.vid, track.id, after);
+      if (dropped?.listId === list.id && !filterText) reorderTrack(list, dropped.track, track, after);
     },
   };
 }
@@ -743,7 +932,7 @@ function listDropProps(list) {
       event.preventDefault();
       const dropped = drag;
       endDrag();
-      if (dropped) moveTrack(dropped.listId, dropped.vid, list.id);
+      if (dropped && dropped.listId !== list.id) moveTrack(dropped.listId, dropped.vid, list.id, dropped.track);
     },
   };
 }
@@ -945,6 +1134,7 @@ async function syncNow(afterEdit) {
 
 /** 排隊同步，一次只跑一個，版本號才不會互相踩到 */
 function queueSync(afterEdit = false) {
+  if (ON_GITHUB_PAGES) return syncQueue;
   syncQueue = syncQueue.then(() => syncNow(afterEdit));
   return syncQueue;
 }
@@ -998,6 +1188,70 @@ function releaseWakeLock() {
   request.then((lock) => lock?.release());
 }
 
+function applyAppearanceSettings() {
+  const root = document.documentElement;
+  root.dataset.glass = appearancePrefs.glass ? 'on' : 'off';
+  root.dataset.backgroundBlur = appearancePrefs.blur ? 'on' : 'off';
+  $('#backgroundMode').value = appearancePrefs.background;
+  $('#glassEffect').checked = appearancePrefs.glass;
+  $('#backgroundBlur').checked = appearancePrefs.blur;
+  const lowResourceActive = Boolean(appearancePrefs.restore);
+  $('#lowResourceBtn').ariaPressed = String(lowResourceActive);
+  $('#lowResourceBtn').textContent = lowResourceActive ? '還原低資源前設定' : '套用低資源設定';
+  syncBackgroundLayers();
+}
+
+/** @param {string} previousMode */
+function finishAppearanceChange(previousMode) {
+  if (previousMode !== appearancePrefs.background) {
+    updateAmbientSampling(true);
+    queueWindowTint();
+  } else {
+    syncBackgroundLayers();
+    queueWindowTint();
+  }
+}
+
+function updateAppearance(partial) {
+  const previousMode = appearancePrefs.background;
+  appearancePrefs = { ...appearancePrefs, ...partial };
+  delete appearancePrefs.restore;
+  saveAppearanceSettings();
+  applyAppearanceSettings();
+  finishAppearanceChange(previousMode);
+}
+
+function resetAppearancePreferences() {
+  const previousMode = appearancePrefs.background;
+  appearancePrefs = { ...DEFAULT_APPEARANCE };
+  saveAppearanceSettings();
+  applyAppearanceSettings();
+  finishAppearanceChange(previousMode);
+}
+
+function bindAppearanceSettings() {
+  applyAppearanceSettings();
+  $('#backgroundMode').onchange = (event) => updateAppearance({ background: event.target.value });
+  $('#glassEffect').onchange = (event) => updateAppearance({ glass: event.target.checked });
+  $('#backgroundBlur').onchange = (event) => updateAppearance({ blur: event.target.checked });
+  $('#lowResourceBtn').onclick = () => {
+    const previousMode = appearancePrefs.background;
+    if (appearancePrefs.restore) {
+      appearancePrefs = { ...appearancePrefs.restore };
+    } else {
+      const restore = {
+        background: appearancePrefs.background,
+        glass: appearancePrefs.glass,
+        blur: appearancePrefs.blur,
+      };
+      appearancePrefs = { background: 'cover', glass: false, blur: false, restore };
+    }
+    saveAppearanceSettings();
+    applyAppearanceSettings();
+    finishAppearanceChange(previousMode);
+  };
+}
+
 /* ========== 視窗配色 ==========
    安裝成 App 後，右上角視窗按鈕那一塊（沒收標題列時是整條標題列）由瀏覽器照 theme-color 塗成單一顏色。
    背景會跟著封面變色，所以把背景那幾層在小畫布上照樣疊一次，取那一塊的平均色交給瀏覽器。 */
@@ -1010,14 +1264,43 @@ function loadCover(videoId) {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    tintImage = img;
+    tintImageResolve = resolve;
+    img.onload = () => {
+      if (tintImage === img) {
+        tintImage = null;
+        tintImageResolve = null;
+      }
+      resolve(img);
+    };
+    img.onerror = () => {
+      if (tintImage === img) {
+        tintImage = null;
+        tintImageResolve = null;
+      }
+      resolve(null);
+    };
     img.src = thumb(videoId);
   });
 }
 
-/** @param {?HTMLCanvasElement} live 即時背景的畫布；有給就照它算，沒給照目前這首的封面算 */
-async function syncWindowTint(live = null) {
+function cancelPendingTintImage() {
+  if (!tintImage) return;
+  const image = tintImage;
+  const resolve = tintImageResolve;
+  tintImage = null;
+  tintImageResolve = null;
+  image.onload = null;
+  image.onerror = null;
+  image.removeAttribute('src');
+  resolve?.(null);
+}
+
+/** @param {?HTMLCanvasElement} live 即時背景的畫布；有給就照它算，沒給照目前模式算 */
+async function syncWindowTint(live = null, revision = tintRevision) {
+  if (document.hidden) return;
+  const mode = appearancePrefs.background;
+  if (live && mode !== 'live') return;
   const overlay = navigator.windowControlsOverlay;
   const bar = overlay?.visible ? overlay.getTitlebarAreaRect() : null;
   const w = innerWidth;
@@ -1027,14 +1310,30 @@ async function syncWindowTint(live = null) {
   const stripH = bar?.height || 32;
   const track = playingTrack();
   if (w - left < 1) return;
+  if (mode === 'solid') {
+    $('meta[name="theme-color"]').content = AMBIENT_BASE;
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--tint', AMBIENT_BASE);
+    rootStyle.setProperty('--wco-w', `${w - left}px`);
+    rootStyle.setProperty('--wco-h', `${stripH}px`);
+    return;
+  }
+  if (typeof OffscreenCanvas !== 'function') return;
   let cover = live;
   if (!live) {
-    // 即時背景在跑的時候由它負責，這裡不插手
-    const key = `${track?.id ?? ''}|${w}x${h}|${left}`;
-    if (liveAt || key === tintKey) return;
+    // 即時畫面在跑時由影格負責；背景模式、畫面大小或選項改變會讓舊計算失效。
+    const key = `${revision}|${mode}|${track?.id ?? ''}|${w}x${h}|${left}|${appearancePrefs.blur}`;
+    if ((mode === 'live' && liveAt) || key === tintKey) return;
+    cancelPendingTintImage();
     tintKey = key;
-    cover = track ? await loadCover(track.id) : null;
-    if (liveAt || key !== tintKey) return; // 等封面的時候又換歌、改了視窗大小，或即時背景開始了
+    cover = mode !== 'solid' && track ? await loadCover(track.id) : null;
+    if (
+      (mode === 'live' && liveAt) ||
+      mode !== appearancePrefs.background ||
+      revision !== tintRevision ||
+      key !== tintKey
+    )
+      return; // 等封面時又換歌、模式或視窗尺寸，丟掉過期配色
   }
 
   const k = 1 / TINT_SCALE;
@@ -1042,14 +1341,16 @@ async function syncWindowTint(live = null) {
   if (!('filter' in ctx)) return; // 這個瀏覽器的畫布不會模糊，算出來的顏色不對，維持預設色
   ctx.fillStyle = AMBIENT_BASE;
   ctx.fillRect(0, 0, w * k, h * k);
-  const vmax = Math.max(w, h) * k;
-  for (const [cx, cy, radius, rgb] of AMBIENT_GLOWS) {
-    const glow = ctx.createRadialGradient(cx * w * k, cy * h * k, 0, cx * w * k, cy * h * k, radius * vmax);
-    glow.addColorStop(0, `rgb(${rgb})`);
-    glow.addColorStop(0.6, `rgba(${rgb},0)`);
-    glow.addColorStop(1, `rgba(${rgb},0)`);
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w * k, h * k);
+  if (mode !== 'solid') {
+    const vmax = Math.max(w, h) * k;
+    for (const [cx, cy, radius, rgb] of AMBIENT_GLOWS) {
+      const glow = ctx.createRadialGradient(cx * w * k, cy * h * k, 0, cx * w * k, cy * h * k, radius * vmax);
+      glow.addColorStop(0, `rgb(${rgb})`);
+      glow.addColorStop(0.6, `rgba(${rgb},0)`);
+      glow.addColorStop(1, `rgba(${rgb},0)`);
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, w * k, h * k);
+    }
   }
   if (cover) {
     // 跟 #art 一樣：比視窗大一圈、封面等比填滿置中，再套同一組濾鏡（模糊半徑跟著畫布縮小）
@@ -1095,7 +1396,21 @@ async function syncWindowTint(live = null) {
 
 function queueWindowTint() {
   clearTimeout(tintTimer);
-  tintTimer = setTimeout(syncWindowTint, TINT_DEBOUNCE_MS);
+  tintTimer = 0;
+  tintRevision += 1;
+  tintKey = '';
+  cancelPendingTintImage();
+  if (document.hidden) return;
+  const revision = tintRevision;
+  tintTimer = setTimeout(() => syncWindowTint(null, revision), TINT_DEBOUNCE_MS);
+}
+
+function suspendWindowTint() {
+  clearTimeout(tintTimer);
+  tintTimer = 0;
+  tintRevision += 1;
+  tintKey = '';
+  cancelPendingTintImage();
 }
 
 /** 視窗收掉標題列、只剩右上角視窗按鈕時，在 <html> 掛 .wco：樣式靠它把頂列變成拖曳把手並讓出按鈕的位置 */
@@ -1105,15 +1420,112 @@ function syncOverlayMode() {
 }
 
 /* ========== 即時背景 ==========
-   YouTube 的畫面在它自己的框裡，這一頁讀不到。瀏覽器裝了 ambient-extension 資料夾裡的小擴充功能時，
-   它會在播放器的框裡把畫面縮成幾十個色塊傳出來；這裡收到就畫到背景上，顏色就即時跟著影片走。
-   沒裝（例如手機）什麼都不會收到，背景照舊用封面。 */
+   只有新版擴充功能完成握手、且目前選了即時 MV，才接收播放器影格。 */
+
+function sendAmbientMessage(message) {
+  const target = player?.getIframe?.().contentWindow;
+  if (target) target.postMessage({ musicBoxAmbient: message }, LIVE_ORIGIN);
+}
+
+function sendAmbientMode() {
+  if (!ambientProtocolReady) return;
+  sendAmbientMessage({
+    type: 'mode',
+    version: AMBIENT_PROTOCOL_VERSION,
+    session: ambientSession,
+    generation: ambientGeneration,
+    mode: ambientRequestedMode,
+  });
+}
+
+function ambientShouldSample() {
+  return appearancePrefs.background === 'live' && isVideoPlaying && !document.hidden;
+}
+
+function updateAmbientSampling(force = false) {
+  const nextMode = ambientShouldSample() ? 'live' : 'off';
+  if (!force && nextMode === ambientRequestedMode) return;
+  ambientRequestedMode = nextMode;
+  ambientGeneration += 1;
+  if (nextMode === 'off') setLive(false);
+  sendAmbientMode();
+}
+
+function beginAmbientFrameSession() {
+  ambientSession = createAmbientSession();
+  ambientGeneration += 1;
+  ambientRequestedMode = 'off';
+  ambientProtocolReady = false;
+  setLive(false);
+  sendAmbientMessage({ type: 'probe', version: AMBIENT_PROTOCOL_VERSION });
+}
+
+function onAmbientIframeLoad() {
+  beginAmbientFrameSession();
+}
+
+function bindAmbientIframe() {
+  const iframe = player?.getIframe?.();
+  if (!iframe || iframe === ambientIframe) return;
+  ambientIframe?.removeEventListener('load', onAmbientIframeLoad);
+  ambientIframe = iframe;
+  ambientIframe.addEventListener('load', onAmbientIframeLoad);
+  beginAmbientFrameSession();
+}
+
+function showAmbientUpdatePrompt() {
+  if (legacyAmbientDetected) return;
+  legacyAmbientDetected = true;
+  $('#ambientUpdateNote').hidden = false;
+  $('#ambBtn').hidden = false;
+  $('#ambBtn').textContent = '更新背景光';
+  $('#ambBtn').title = '偵測到舊版背景光擴充功能，開啟新版安裝步驟';
+}
+
+function clearAmbientUpdatePrompt() {
+  legacyAmbientDetected = false;
+  $('#ambientUpdateNote').hidden = true;
+  $('#ambBtn').textContent = '安裝背景光';
+  $('#ambBtn').title = '裝一個 Chrome 擴充功能，背景就會即時跟著 MV 變色';
+  $('#ambBtn').hidden = localStorage.getItem(AMBIENT_SEEN_STORE) === '1';
+}
+
+function validAmbientPixels(frame) {
+  const { w, h, rgba } = frame;
+  return (
+    Number.isInteger(w) &&
+    Number.isInteger(h) &&
+    w > 0 &&
+    h > 0 &&
+    w * h <= LIVE_MAX_CELLS &&
+    rgba instanceof ArrayBuffer &&
+    rgba.byteLength === w * h * 4
+  );
+}
+
+function validAmbientGeneration(message) {
+  return (
+    message.version === AMBIENT_PROTOCOL_VERSION &&
+    message.session === ambientSession &&
+    message.generation === ambientGeneration
+  );
+}
+
+function scheduleLiveStaleCheck() {
+  clearTimeout(ambientStaleTimer);
+  ambientStaleTimer = setTimeout(() => {
+    if (liveAt && performance.now() - liveAt >= LIVE_STALE_MS) setLive(false);
+  }, LIVE_STALE_MS);
+}
 
 /** @param {boolean} on */
 function setLive(on) {
-  $('#live').style.opacity = on ? String(ART_OPACITY) : '0';
   if (!on) {
+    clearTimeout(ambientStaleTimer);
+    ambientStaleTimer = 0;
     liveAt = 0;
+    liveTintAt = 0;
+    liveFrame = null;
     tintKey = '';
   }
   renderNow();
@@ -1121,19 +1533,58 @@ function setLive(on) {
 
 /** @param {MessageEvent} event */
 function onLiveFrame(event) {
-  const frame = event.data?.musicBoxAmbient;
-  // 只收自己那個播放器的框傳來的；格式不對的一律丟掉
-  if (!frame || event.origin !== LIVE_ORIGIN || event.source !== player?.getIframe?.().contentWindow) return;
-  const { w, h, rgba } = frame;
-  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w * h > LIVE_MAX_CELLS) return;
-  if (!(rgba instanceof ArrayBuffer) || rgba.byteLength !== w * h * 4) return;
+  const message = event.data?.musicBoxAmbient;
+  // 只處理目前 YouTube iframe 的訊息，擴充也會驗證父頁來源。
+  if (!message || event.origin !== LIVE_ORIGIN || event.source !== player?.getIframe?.().contentWindow) return;
 
+  if (message.type === 'hello') {
+    if (message.version !== AMBIENT_PROTOCOL_VERSION) {
+      showAmbientUpdatePrompt();
+      return;
+    }
+    if (message.capabilities?.[AMBIENT_FRAME_CAPABILITY] !== true || message.capabilities?.modeControl !== true) {
+      ambientProtocolReady = false;
+      setLive(false);
+      return;
+    }
+    ambientProtocolReady = true;
+    clearAmbientUpdatePrompt();
+    updateAmbientSampling(true);
+    return;
+  }
+
+  if (message.type === 'unsupported') {
+    if (ambientProtocolReady && validAmbientGeneration(message)) setLive(false);
+    return;
+  }
+
+  if (message.type === undefined && validAmbientPixels(message)) {
+    // 舊版沒有模式控制：只提醒更新，不繪製，也不碰「曾安裝」旗標。
+    showAmbientUpdatePrompt();
+    return;
+  }
+
+  if (
+    message.type !== 'frame' ||
+    !ambientProtocolReady ||
+    appearancePrefs.background !== 'live' ||
+    ambientRequestedMode !== 'live' ||
+    !isVideoPlaying ||
+    document.hidden ||
+    !validAmbientGeneration(message) ||
+    !validAmbientPixels(message)
+  )
+    return;
+
+  const { w, h, rgba } = message;
   const canvas = $('#live');
   const fresh = !liveAt || canvas.width !== w || canvas.height !== h;
   if (fresh) {
     canvas.width = w;
     canvas.height = h;
-    liveFrame = new OffscreenCanvas(w, h);
+    liveFrame = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : document.createElement('canvas');
+    liveFrame.width = w;
+    liveFrame.height = h;
   }
   liveFrame.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
   // 新畫面只疊上去一部分，顏色是滑過去的，不會一格一格跳
@@ -1143,6 +1594,7 @@ function onLiveFrame(event) {
 
   const started = !liveAt;
   liveAt = performance.now();
+  scheduleLiveStaleCheck();
   if (started) {
     setLive(true);
     localStorage.setItem(AMBIENT_SEEN_STORE, '1');
@@ -1152,10 +1604,6 @@ function onLiveFrame(event) {
     liveTintAt = liveAt;
     syncWindowTint(canvas);
   }
-}
-
-function checkLiveStale() {
-  if (liveAt && performance.now() - liveAt > LIVE_STALE_MS) setLive(false);
 }
 
 /* ========== 歌詞 ==========
@@ -1207,19 +1655,50 @@ function parseLrc(lrc) {
   return lines.sort((a, b) => a.t - b.t);
 }
 
+function lyricsAbortError() {
+  return new DOMException('歌詞查詢已取消', 'AbortError');
+}
+
+/** @param {AbortSignal} signal */
+function waitForLyricsRetry(signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason ?? lyricsAbortError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, LYRICS_RETRY_MS);
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? lyricsAbortError());
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+}
+
 /**
  * @param {Record<string, string>} params
- * @param {boolean} [retry] 連不上或被限流時要不要等一下再試一次
+ * @param {boolean} retry 連不上或被限流時要不要等一下再試一次
+ * @param {AbortSignal} signal 停用歌詞或換歌時取消請求與重試等待
  * @returns {Promise<object[]>} 歌詞庫查到的幾筆
  */
-async function searchLyrics(params, retry = true) {
-  const res = await fetch(`${LYRICS_API}?${new URLSearchParams(params)}`).catch(() => null);
+async function searchLyrics(params, retry, signal) {
+  let res = null;
+  try {
+    res = await fetch(`${LYRICS_API}?${new URLSearchParams(params)}`, { signal });
+  } catch (error) {
+    if (signal.aborted || error?.name === 'AbortError') throw error;
+  }
+  if (signal.aborted) throw signal.reason ?? lyricsAbortError();
   if (!res?.ok) {
     if (!retry) throw new Error(`lyrics ${res?.status ?? 'offline'}`);
-    await new Promise((resolve) => setTimeout(resolve, LYRICS_RETRY_MS));
-    return searchLyrics(params, false);
+    await waitForLyricsRetry(signal);
+    return searchLyrics(params, false, signal);
   }
   const list = await res.json();
+  if (signal.aborted) throw signal.reason ?? lyricsAbortError();
   return Array.isArray(list) ? list : [];
 }
 
@@ -1242,28 +1721,45 @@ function pickLyrics(list, duration) {
 
 /**
  * @param {Track} track
+ * @param {AbortSignal} signal
  * @returns {Promise<?Lyrics>} 歌詞庫沒有這首是 null；連不上歌詞庫會丟出錯誤
  */
-async function findLyrics(track) {
+async function findLyrics(track, signal) {
   const artist = cleanArtist(track.channel ?? '');
-  let list = await searchLyrics({ track_name: cleanTitle(track.title), ...(artist && { artist_name: artist }) });
+  let list = await searchLyrics({ track_name: cleanTitle(track.title), ...(artist && { artist_name: artist }) }, true, signal);
   // 拿掉附註後查不到，再用原本的標題整句找一次
-  if (!list.length) list = await searchLyrics({ q: `${track.title} ${artist}`.trim() });
+  if (!list.length) list = await searchLyrics({ q: `${track.title} ${artist}`.trim() }, true, signal);
   return pickLyrics(list, (playerReady && player.getDuration?.()) || 0);
+}
+
+function cancelLyricsRequest() {
+  lyricsRequestId += 1;
+  lyricsAbortController?.abort();
+  lyricsAbortController = null;
 }
 
 /** @param {Track} track */
 async function loadLyrics(track) {
+  cancelLyricsRequest();
+  const requestId = lyricsRequestId;
+  const controller = new AbortController();
+  lyricsAbortController = controller;
   lyricsFor = track.id;
   lyrics = null;
   renderLyrics('歌詞查詢中…');
   try {
-    const found = await findLyrics(track);
-    if (lyricsFor !== track.id) return; // 查的時候已經換歌
+    const found = await findLyrics(track, controller.signal);
+    if (requestId !== lyricsRequestId || controller.signal.aborted || lyricsFor !== track.id) return;
     lyrics = found;
     renderLyrics('找不到這首歌的歌詞（純音樂不會有）');
-  } catch {
+  } catch (error) {
+    if (requestId !== lyricsRequestId || controller.signal.aborted || error?.name === 'AbortError') return;
     if (lyricsFor === track.id) renderLyrics('現在連不上歌詞庫');
+  } finally {
+    if (requestId === lyricsRequestId) {
+      lyricsAbortController = null;
+      syncLyricsTicker();
+    }
   }
 }
 
@@ -1272,15 +1768,26 @@ function syncLyrics() {
   const track = playingTrack();
   if (lyricsOn() && track) {
     if (track.id !== lyricsFor) loadLyrics(track);
+    syncLyricsTicker();
     return;
   }
+  cancelLyricsRequest();
   lyricsFor = '';
   lyrics = null;
   renderLyrics();
+  syncLyricsTicker();
 }
 
 /** @param {string} note 沒有歌詞時顯示的那句話 */
 function renderLyrics(note = '') {
+  if (document.hidden) {
+    lyricsDirtyWhileHidden = true;
+    hiddenLyricsNote = note;
+    syncLyricsTicker();
+    return;
+  }
+  lyricsDirtyWhileHidden = false;
+  hiddenLyricsNote = '';
   const box = $('#lyrics');
   const bar = $('#lyricsBar');
   lyricsLine = -1;
@@ -1294,7 +1801,8 @@ function renderLyrics(note = '') {
   else box.replaceChildren(el('p', { className: 'note', textContent: note }));
   box.scrollTop = 0;
   renderLyricsOffset();
-  tickLyrics();
+  tickLyrics(true);
+  syncLyricsTicker();
 }
 
 /** @returns {number} 這首歌的歌詞要比影片時間快幾秒（負的是慢） */
@@ -1310,7 +1818,7 @@ function setLyricsOffset(seconds) {
   else delete offsets[lyricsFor];
   saveState();
   renderLyricsOffset();
-  tickLyrics();
+  tickLyrics(true);
 }
 
 function renderLyricsOffset() {
@@ -1324,12 +1832,19 @@ function setLyricsAlign(on) {
   $('#lyricsAlign').classList.toggle('pri', on);
 }
 
-/** 定時叫：看現在唱到哪一句，把那一句亮起來並捲到中間 */
-function tickLyrics() {
-  if (!lyrics?.synced || !playerReady) return;
-  const at = (player.getCurrentTime?.() ?? 0) + lyricsOffset();
-  let index = lyrics.lines.length - 1;
-  while (index >= 0 && lyrics.lines[index].t > at) index -= 1;
+function syncLyricsTicker() {
+  const shouldTick = lyricsOn() && lyrics?.synced && playerReady && isVideoPlaying && !document.hidden;
+  if (!shouldTick) {
+    clearInterval(lyricsTickTimer);
+    lyricsTickTimer = 0;
+    return;
+  }
+  if (lyricsTickTimer) return;
+  tickLyrics(true);
+  lyricsTickTimer = setInterval(() => tickLyrics(), LYRICS_TICK_MS);
+}
+
+function highlightLyricLine(index) {
   if (index === lyricsLine) return;
   const box = $('#lyrics');
   box.children[lyricsLine]?.classList.remove('on');
@@ -1337,12 +1852,26 @@ function tickLyrics() {
   const line = box.children[index];
   if (!line) return;
   line.classList.add('on');
-  box.scrollTo({ top: line.offsetTop - (box.clientHeight - line.clientHeight) / 2, behavior: 'smooth' });
+  box.scrollTo({
+    top: line.offsetTop - (box.clientHeight - line.clientHeight) / 2,
+    behavior: document.hidden ? 'auto' : 'smooth',
+  });
+}
+
+/** 定時叫：只在可見且播放中更新；暫停後的一次定位則由明確操作要求 force。 */
+function tickLyrics(force = false) {
+  if (!lyricsOn() || !lyrics?.synced || !playerReady || (!force && (!isVideoPlaying || document.hidden))) return;
+  const at = (player.getCurrentTime?.() ?? 0) + lyricsOffset();
+  let index = lyrics.lines.length - 1;
+  while (index >= 0 && lyrics.lines[index].t > at) index -= 1;
+  highlightLyricLine(index);
 }
 
 /** @param {MouseEvent} event 點了歌詞裡的某一句 */
 function onLyricsClick(event) {
-  const index = [...$('#lyrics').children].indexOf(event.target);
+  const box = $('#lyrics');
+  const line = event.target.closest('p');
+  const index = [...box.children].indexOf(line);
   if (index < 0 || !lyrics?.synced || !playerReady) return;
   const { t } = lyrics.lines[index];
   if ($('#lyricsAlign').ariaPressed === 'true') {
@@ -1351,6 +1880,7 @@ function onLyricsClick(event) {
   } else {
     player.seekTo(Math.max(0, t - lyricsOffset()), true);
   }
+  highlightLyricLine(index);
 }
 
 /* ========== 版面調整 ==========
@@ -1521,25 +2051,68 @@ function bindGrips(layout, save) {
 function bindLayout() {
   const layout = loadLayout();
   const save = () => localStorage.setItem(LAYOUT_STORE, JSON.stringify(layout));
-  applyLayout(layout);
-  bindSplitters(layout, save);
-  bindGrips(layout, save);
-  $('#layoutResetBtn').onclick = () => {
-    $('#menu').hidePopover();
+  resetLayoutPreferences = () => {
     for (const key of Object.keys(layout)) delete layout[key];
     applyLayout(layout);
     save();
   };
+  applyLayout(layout);
+  bindSplitters(layout, save);
+  bindGrips(layout, save);
+  $('#layoutResetBtn').onclick = resetLayoutPreferences;
 }
 
 /* ========== 事件綁定與啟動 ========== */
 
+function settingsOpen() {
+  return !$('#menu').hidden;
+}
+
+/** @param {HTMLElement} trigger @param {?string} [focusSelector] */
+function openSettings(trigger, focusSelector) {
+  if (!settingsOpen()) settingsReturnFocus = trigger;
+  const menu = $('#menu');
+  menu.hidden = false;
+  $('#menuBtn').ariaExpanded = 'true';
+  $('#sleepQuickBtn').ariaExpanded = 'true';
+  const target = focusSelector ? $(focusSelector) : $('#settingsCloseBtn');
+  target.focus({ preventScroll: true });
+  const menuRect = menu.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  const visibleTop = menuRect.top + menu.clientTop;
+  const visibleBottom = visibleTop + menu.clientHeight;
+  if (targetRect.bottom > visibleBottom) menu.scrollTop += targetRect.bottom - visibleBottom;
+  else if (targetRect.top < visibleTop) menu.scrollTop -= visibleTop - targetRect.top;
+}
+
+function closeSettings() {
+  if (!settingsOpen()) return;
+  $('#menu').hidden = true;
+  $('#menuBtn').ariaExpanded = 'false';
+  $('#sleepQuickBtn').ariaExpanded = 'false';
+  const target = settingsReturnFocus;
+  settingsReturnFocus = null;
+  if (target?.isConnected && !target.hidden) target.focus();
+}
+
+function onSettingsKey(event) {
+  if (event.key !== 'Escape' || !settingsOpen() || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  closeSettings();
+}
+
+function settingsHasFocus(event) {
+  return Boolean(event.target.closest?.('#menu, #menuBtn, #sleepQuickBtn'));
+}
+
 function onSpaceKey(event) {
   if (event.code !== 'Space') return;
-  // 打字中、對話框或選單開著時，空白鍵照原本的用途
+  // 設定區、打字欄或對話框內，空白鍵保留元件自己的操作。
   if (event.target.closest?.('input, select, textarea')) return;
-  if (document.querySelector('dialog[open], [popover]:popover-open')) return;
-  // 按下和放開都攔，焦點停在某顆按鈕上時才不會順便按到它
+  if (settingsHasFocus(event) || document.querySelector('dialog[open]')) return;
+  // 讓按鈕保留原生 Space 操作，不要同時觸發播放器快捷鍵。
+  if (event.target.closest?.('button, a, [contenteditable="true"], [role="button"]')) return;
+  // 按下和放開都攔，避免播放快捷鍵同時觸發瀏覽器的空白鍵動作。
   event.preventDefault();
   if (event.type === 'keydown' && !event.repeat) togglePlay();
 }
@@ -1556,7 +2129,7 @@ function toggleFullscreen() {
 function onFullscreenKey(event) {
   if (event.code !== 'KeyF' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.closest?.('input, select, textarea')) return;
-  if (document.querySelector('dialog[open], [popover]:popover-open')) return;
+  if (settingsHasFocus(event) || document.querySelector('dialog[open]')) return;
   toggleFullscreen();
 }
 
@@ -1587,6 +2160,27 @@ function bindEvents() {
     renderTracks();
   };
 
+  $('#trackActionsCloseBtn').onclick = () => $('#trackActionsDlg').close('cancel');
+  $('#trackActionsDlg').onclose = restoreTrackActionFocus;
+  $('#trackUpBtn').onclick = () => shiftSelectedTrack(-1);
+  $('#trackDownBtn').onclick = () => shiftSelectedTrack(1);
+  $('#trackMoveTarget').onchange = syncTrackActionsDialog;
+  $('#trackMoveBtn').onclick = () => {
+    const selection = trackActionSelection;
+    if (!selection) return;
+    if (moveTrack(selection.list.id, selection.track.id, $('#trackMoveTarget').value, selection.track)) {
+      $('#trackActionsDlg').close('moved');
+    }
+  };
+  $('#trackDeleteBtn').onclick = () => {
+    const selection = trackActionSelection;
+    const list = selection && findList(selection.list.id) === selection.list ? selection.list : null;
+    if (!list || !list.tracks.includes(selection.track)) return;
+    if (!confirm(`從「${list.name}」移除「${selection.track.title}」？`)) return;
+    removeTrack(list, selection.track);
+    $('#trackActionsDlg').close('deleted');
+  };
+
   $('#playAll').onclick = playAll;
   $('#toggleBtn').onclick = togglePlay;
   $('#prevBtn').onclick = () => step(-1);
@@ -1605,8 +2199,15 @@ function bindEvents() {
 
   // 右上角選單
   bindLayout();
+  bindAppearanceSettings();
+  $('#menuBtn').onclick = () => {
+    if (settingsOpen()) closeSettings();
+    else openSettings($('#menuBtn'));
+  };
+  $('#settingsCloseBtn').onclick = closeSettings;
+  $('#sleepQuickBtn').onclick = () => openSettings($('#sleepQuickBtn'), '#sleep');
+  document.addEventListener('keydown', onSettingsKey);
   window.addEventListener('message', onLiveFrame);
-  setInterval(checkLiveStale, 1000);
   // 視窗大小變了、或收起/展開標題列時，要對色的那一塊也跟著變
   window.addEventListener('resize', queueWindowTint);
   navigator.windowControlsOverlay?.addEventListener('geometrychange', syncOverlayMode);
@@ -1623,15 +2224,15 @@ function bindEvents() {
     say('已安裝成 App，之後從桌面或工作列的 Music Box 圖示開啟。');
   });
   $('#installBtn').onclick = () => {
-    $('#menu').hidePopover();
+    closeSettings();
     installPrompt?.prompt();
   };
   $('#exportBtn').onclick = () => {
-    $('#menu').hidePopover();
+    closeSettings();
     exportBackup();
   };
   $('#importBtn').onclick = () => {
-    $('#menu').hidePopover();
+    closeSettings();
     $('#importFile').click();
   };
   $('#importFile').onchange = (event) => {
@@ -1650,16 +2251,38 @@ function bindEvents() {
     saveState();
     syncLyrics();
   };
+  $('#settingsResetBtn').onclick = () => {
+    state.shuffle = false;
+    state.repeat = false;
+    delete state.keepAwake;
+    state.lyrics = true;
+    shuffleOrder = null;
+    saveState();
+    $('#sleep').value = '0';
+    setSleep(0);
+    resetLayoutPreferences();
+    resetAppearancePreferences();
+    $('#shuffleBtn').ariaPressed = 'false';
+    $('#repeatBtn').ariaPressed = 'false';
+    $('#playLabel').textContent = '播放';
+    $('#awake').checked = keepAwake();
+    $('#lyricsOn').checked = true;
+    setLyricsAlign(false);
+    updateWakeLock();
+    syncLyrics();
+    $('#settingsStatus').textContent = '已還原設定預設值；歌單、播放位置、API 金鑰及逐曲歌詞對時都已保留。';
+  };
   $('#lyrics').onclick = onLyricsClick;
   $('#lyricsSlower').onclick = () => setLyricsOffset(lyricsOffset() - LYRICS_OFFSET_STEP);
   $('#lyricsFaster').onclick = () => setLyricsOffset(lyricsOffset() + LYRICS_OFFSET_STEP);
   $('#lyricsReset').onclick = () => setLyricsOffset(0);
   $('#lyricsAlign').onclick = () => setLyricsAlign($('#lyricsAlign').ariaPressed !== 'true');
-  setInterval(tickLyrics, LYRICS_TICK_MS);
   $('#ambBtn').hidden = localStorage.getItem(AMBIENT_SEEN_STORE) === '1';
+  $('#ambientPagesInstall').hidden = !ON_GITHUB_PAGES;
+  $('#ambientLocalInstall').hidden = ON_GITHUB_PAGES;
   $('#ambBtn').onclick = () => $('#ambDlg').showModal();
   $('#keyBtn').onclick = () => {
-    $('#menu').hidePopover();
+    closeSettings();
     $('#keyIn').value = localStorage.getItem(API_KEY_STORE) || '';
     $('#keyDlg').showModal();
   };
@@ -1690,7 +2313,15 @@ function bindEvents() {
   // 回到這一頁時：補要「別關螢幕」（離開時系統會收回），順便看別台裝置有沒有改歌單
   document.addEventListener('visibilitychange', () => {
     updateWakeLock();
-    if (!document.hidden) queueSync();
+    if (document.hidden) suspendWindowTint();
+    else queueWindowTint();
+    updateAmbientSampling();
+    syncLyricsTicker();
+    if (!document.hidden) {
+      if (lyricsDirtyWhileHidden) renderLyrics(hiddenLyricsNote);
+      else tickLyrics(true);
+      queueSync();
+    }
   });
 
   // 另一個視窗改了歌單就重新讀進來，避免兩個視窗互相蓋掉對方的修改

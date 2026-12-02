@@ -21,6 +21,9 @@ Thumbs.db
 
 # Working notes: never publish (they tend to contain details of the source machine)
 *_REPORT.md
+TODO.md
+/docs/private/
+/.codex-attachments/
 
 # Vercel project link (created by `vercel deploy`, specific to one account)
 .vercel
